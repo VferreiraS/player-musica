@@ -1,7 +1,7 @@
 {
   "name": "aurora-player",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Aurora Player - kit de qualidade gratuito (dev only)",
   "scripts": {
     "quality": "npm run lint && npm run css && npm run html",
