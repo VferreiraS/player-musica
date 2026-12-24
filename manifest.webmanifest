@@ -1,0 +1,12 @@
+{
+  "name": "Aurora Player",
+  "short_name": "Aurora",
+  "description": "Meu player de música em tela cheia, com letra sincronizada gigante e temas de cor.",
+  "lang": "pt-BR",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "background_color": "#160b06",
+  "theme_color": "#1a0f0a",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

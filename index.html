@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Eu criei o Aurora Player: meu player de música em tela cheia, com capa em carrossel 3D, letra sincronizada gigante e temas de cor.">
+<meta name="theme-color" content="#1a0f0a">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<title>Aurora Player — meu player de música</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-style="classic" data-layout="standard">
+<div class="backdrop" id="backdrop" aria-hidden="true"></div>
+<div class="vignette" aria-hidden="true"></div>
+
+<header class="topbar glass">
+  <div class="topbar-nav">
+    <button type="button" class="icon-btn" id="btn-back" aria-label="Música anterior">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <button type="button" class="icon-btn" id="btn-forward" aria-label="Próxima música">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+  <div class="search-wrap">
+    <label class="visually-hidden" for="search">Buscar música</label>
+    <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M20 20l-3.8-3.8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+    <input id="search" type="search" placeholder="Buscar música" autocomplete="off">
+    <ul class="search-results glass" id="search-results" hidden></ul>
+  </div>
+  <div class="topbar-actions">
+    <button type="button" class="icon-btn" id="btn-upload" aria-label="Adicionar música do meu aparelho">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+    </button>
+    <button type="button" class="icon-btn" id="btn-shuffle" aria-label="Aleatório" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h4l8 10h4m0 0-3-3m3 3-3 3M4 17h4l2.5-3.1M13.5 10.1 16 7h4m0 0-3-3m3 3-3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <button type="button" class="icon-btn" id="btn-repeat" aria-label="Repetir" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3l3 3-3 3M20 6H8a4 4 0 0 0-4 4v1M7 21l-3-3 3-3M4 18h12a4 4 0 0 0 4-4v-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <button type="button" class="icon-btn" id="btn-style" aria-label="Estilo do player" aria-expanded="false" aria-controls="style-panel">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v11" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16.5" cy="15" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="clock" aria-hidden="true">
+  <p class="clock-date" id="clock-date">—</p>
+  <p class="clock-time" id="clock-time">--:--</p>
+</div>
+
+<main class="stage">
+  <section class="cover-zone" aria-label="Capa da música">
+    <div class="visualizer" id="visualizer" aria-hidden="true"></div>
+    <div class="coverflow" id="coverflow"></div>
+  </section>
+
+  <section class="lyrics" aria-label="Letra sincronizada">
+    <p class="lyric-prev" id="lyric-prev"></p>
+    <p class="lyric-current" id="lyric-current"></p>
+    <p class="lyric-next" id="lyric-next"></p>
+  </section>
+</main>
+
+<aside class="style-panel glass" id="style-panel" hidden aria-label="Estilo do player">
+  <div class="panel-head">
+    <h2>Estilo do player</h2>
+    <button type="button" class="icon-btn" id="btn-close-panel" aria-label="Fechar painel">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+
+  <h3>Visual</h3>
+  <div class="option-list" id="style-options">
+    <button type="button" class="option" data-style-option="classic" aria-pressed="true">
+      <strong>Clássico</strong><span>Carrossel de capas e dock de vidro</span>
+    </button>
+    <button type="button" class="option" data-style-option="cinematic" aria-pressed="false">
+      <strong>Cinemático</strong><span>Letra enorme, capa discreta, clima de cinema</span>
+    </button>
+    <button type="button" class="option" data-style-option="stage" aria-pressed="false">
+      <strong>Palco</strong><span>Capa gigante no centro, letra embaixo</span>
+    </button>
+  </div>
+
+  <h3>Layout</h3>
+  <div class="pill-row" id="layout-options">
+    <button type="button" class="pill" data-layout-option="standard" aria-pressed="true">Padrão</button>
+    <button type="button" class="pill" data-layout-option="lyric" aria-pressed="false">Foco na letra</button>
+  </div>
+
+  <h3>Outras músicas</h3>
+  <div class="pill-row" id="others-options">
+    <button type="button" class="pill" data-others-option="show" aria-pressed="true">Mostrar</button>
+    <button type="button" class="pill" data-others-option="hide" aria-pressed="false">Ocultar</button>
+  </div>
+
+  <h3>Tema de cor</h3>
+  <div class="theme-grid" id="theme-grid"></div>
+
+  <label class="toggle-row" for="backdrop-toggle">
+    <span><strong>Fundo da capa</strong><small>Usa as cores da capa ampliadas e desfocadas atrás do player</small></span>
+    <input type="checkbox" id="backdrop-toggle" checked>
+  </label>
+</aside>
+
+<footer class="dock glass">
+  <div class="dock-controls">
+    <button type="button" class="icon-btn" id="btn-prev" aria-label="Música anterior">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M19 5l-9 7 9 7z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+    </button>
+    <button type="button" class="play-btn" id="btn-play" aria-label="Tocar">
+      <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg>
+      <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" fill="currentColor"/></svg>
+    </button>
+    <button type="button" class="icon-btn" id="btn-next" aria-label="Próxima música">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M5 5l9 7-9 7z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+
+  <div class="dock-track">
+    <div class="dock-thumb" id="dock-thumb" aria-hidden="true"></div>
+    <div class="dock-meta">
+      <p class="dock-title" id="dock-title">—</p>
+      <p class="dock-artist" id="dock-artist">—</p>
+      <div class="progress-row">
+        <span class="time" id="time-current">0:00</span>
+        <label class="visually-hidden" for="seek">Progresso da música</label>
+        <input id="seek" type="range" min="0" max="1000" value="0" step="1">
+        <span class="time" id="time-total">0:00</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="dock-side">
+    <label class="visually-hidden" for="volume">Volume</label>
+    <input id="volume" type="range" min="0" max="100" value="80" step="1">
+    <button type="button" class="icon-btn" id="btn-fullscreen" aria-label="Tela cheia">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+</footer>
+
+<input type="file" id="file-input" accept="audio/*,.mp3,.m4a,.ogg,.wav" hidden>
+<p class="visually-hidden" role="status" id="live-status"></p>
+
+<script src="app.js"></script>
+</body>
+</html>
