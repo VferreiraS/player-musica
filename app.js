@@ -838,9 +838,22 @@ function buildCardBack(track) {
   line("back-meta", meta);
   if (track.kind === "licensed") {
     line("back-credit", track.credit);
-    line("back-license", "Licensed under " + track.license);
-    line("back-license", track.licenseUrl);
-    line("back-license", "Fonte oficial: " + track.sourceUrl);
+    var licLine = line("back-license", "Licensed under ");
+    var licLink = document.createElement("a");
+    licLink.href = track.licenseUrl;
+    licLink.target = "_blank";
+    licLink.rel = "noopener noreferrer";
+    licLink.tabIndex = -1;
+    licLink.textContent = track.license + " — " + track.licenseUrl;
+    licLine.appendChild(licLink);
+    var srcLine = line("back-license", "Fonte oficial: ");
+    var srcLink = document.createElement("a");
+    srcLink.href = track.sourceUrl;
+    srcLink.target = "_blank";
+    srcLink.rel = "noopener noreferrer";
+    srcLink.tabIndex = -1;
+    srcLink.textContent = track.sourceUrl;
+    srcLine.appendChild(srcLink);
     line("back-license", "Alteração: áudio re-encodado para MP3 128 kbps. Capa e textos de clima são originais do Aurora Player.");
     line("back-license", isDownloaded(track)
       ? "Baixada neste aparelho: toca sem internet."
@@ -1339,7 +1352,12 @@ function setFlipped(on) {
     var isCurrent = i === state.index;
     covers[i].classList.toggle("is-flipped", on && isCurrent);
     var back = covers[i].querySelector(".card-back");
-    if (back) { back.setAttribute("aria-hidden", "true"); }
+    if (back) {
+      var visivel = on && isCurrent;
+      back.setAttribute("aria-hidden", visivel ? "false" : "true");
+      var links = back.querySelectorAll("a");
+      for (var j = 0; j < links.length; j++) { links[j].tabIndex = visivel ? 0 : -1; }
+    }
   }
   els["btn-flip"].setAttribute("aria-pressed", String(on));
   els["btn-flip"].setAttribute("aria-label", on
@@ -2606,6 +2624,7 @@ function initCardGestures() {
   var zone = els.coverflow;
 
   zone.addEventListener("pointerdown", function (e) {
+    if (e.target.closest && e.target.closest("a")) { return; }
     if (gesture || (e.pointerType === "mouse" && e.button !== 0)) { return; }
     var card = e.target.closest(".cover");
     if (!card || card.hidden) { return; }

@@ -216,3 +216,47 @@ quality/testes finais, publicou, verificou ao vivo e tirou os prints.
 - Sem sincronização entre aparelhos (por desenho: nada sai do aparelho).
 
 Assinado: Equipe de Montagem (Capitão ARQUITETO coordenando) · elenco de 20 agentes.
+
+## v3.1 (24/12/2026) — privacidade e créditos no app (pacote custo-zero, frente 3/5)
+
+Auditoria dos 35 itens (`auditoria-35/frentes/frente3-aurora-segundocerebro.md`):
+Aurora sem página de privacidade/contato dentro do app (itens 1, 5, 26, 32, 35),
+crédito CC BY completo mas sem link clicável (item 11) e sem LICENSE do código
+próprio (item 23). Claude Code segue no plano encerrado; feito na hora pela
+regra do General, registrado aqui para revisão quando voltar. Custo zero.
+
+### O que entrou na v3.1
+
+- **Seção "Privacidade e créditos" no painel de estilo** (`index.html`,
+  `#privacy-block`): tudo fica no aparelho (IndexedDB/localStorage/cache de
+  downloads), sem conta/e-mail/cookies/rastreadores — conferido no código
+  antes de afirmar (sem `document.cookie`/analytics; `fetch` só para a faixa
+  licenciada da própria origem; CSP `default-src 'self'`). Prazo de guarda
+  (até remover/limpar dados do site), GitHub Pages como hospedeiro que pode
+  registrar IP/logs, responsabilidade pelos arquivos que o usuário adiciona,
+  "como está" sem garantia, contato/takedown pelas issues do GitHub (canal já
+  público no `CREDITOS.md`; nenhum e-mail pessoal inventado) e nota
+  "revisão jurídica pendente" — não é termo jurídico revisado.
+- **Links clicáveis CC BY**: no painel (licença, `CREDITOS.md`, issues) e no
+  verso do card licenciado (URL da licença e fonte oficial viram `<a>` com
+  `target="_blank" rel="noopener noreferrer"`). Verso visível sai do
+  `aria-hidden`, links ganham `tabindex=0` só quando o verso está aberto
+  (voltam a `-1` ao fechar), overlay de toque do card sai da frente no verso
+  e o gesto ignora clique em link (não toca/pausa nem favorita ao clicar).
+- **LICENSE MIT** do código próprio e das demos originais, em nome do projeto
+  ("Aurora Player", sem dado pessoal), com nota de escopo: músicas de Kevin
+  MacLeod seguem CC BY 4.0 (ver `CREDITOS.md`); arquivos do usuário não fazem
+  parte do projeto. `package.json`: `license: MIT`, versão 3.1.0; service
+  worker `APP_VERSION` 3.1.0 (cache de shell novo, `aurora-audio-v1` intacto).
+- **README**: seção "Privacidade e créditos" espelhando o app.
+- **Testes**: 2 novos em `quality-tests/v2.spec.mjs` (seção de privacidade com
+  links + axe 0 graves com painel aberto; verso com link clicável que abre
+  nova aba sem tocar). `npm run quality` **0 erros**; suíte completa
+  **33/33 verdes**.
+
+### Pendências honestas da v3.1
+
+- Texto de privacidade é informativo, sem revisão jurídica — revisar com
+  advogado antes de qualquer cobrança/produto para terceiros (hoje é grátis).
+- Publicado ≠ testado no iPhone do General: conferir painel de estilo e link
+  do verso no aparelho real.

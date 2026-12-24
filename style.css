@@ -1248,6 +1248,36 @@ body.hide-others .coverflow.is-dragging .cover:not(.is-current) {
   color: var(--text-dim);
 }
 
+.privacy-block {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.privacy-block a,
+.back-license a {
+  color: var(--accent-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.privacy-block a:focus-visible,
+.back-license a:focus-visible {
+  outline: 3px solid var(--accent-2);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.privacy-pending {
+  font-size: 0.8rem;
+  font-style: italic;
+}
+
+/* Verso do card: o overlay de toque sai da frente para os links de crédito */
+.cover.is-flipped .cover-main {
+  pointer-events: none;
+}
+
 
 @media (max-width: 760px) {
   .beat-ring {

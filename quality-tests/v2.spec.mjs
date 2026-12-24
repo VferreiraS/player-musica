@@ -256,3 +256,50 @@ test("axe: zero violações graves no inicial, verso e menu", async ({ page }) =
   await expect(page.locator("#card-menu")).toBeVisible();
   expect(await grave()).toEqual([]);
 });
+
+test("privacidade e créditos no painel, com links clicáveis", async ({ page }) => {
+  await page.locator("#btn-style").click();
+  const bloco = page.locator("#privacy-block");
+  await expect(bloco).toBeVisible();
+  await expect(bloco).toContainText("Tudo fica no seu aparelho");
+  await expect(bloco).toContainText("não usa cookies nem rastreadores");
+  await expect(bloco).toContainText("revisão jurídica pendente");
+  const licenca = bloco.getByRole("link", { name: /CC BY 4\.0/ });
+  await expect(licenca).toHaveAttribute("href", "https://creativecommons.org/licenses/by/4.0/");
+  await expect(licenca).toHaveAttribute("rel", /noopener/);
+  await expect(bloco.getByRole("link", { name: /issues do GitHub/ })).toHaveAttribute(
+    "href",
+    "https://github.com/VferreiraS/player-musica/issues"
+  );
+  const results = await new AxeBuilder({ page }).analyze();
+  expect(
+    results.violations.filter((v) => v.impact === "critical" || v.impact === "serious")
+  ).toEqual([]);
+});
+
+test("verso da licenciada tem link clicável da licença e da fonte", async ({ page }) => {
+  await page.goto("/?faixa=sneaky-snitch");
+  await page.locator("#btn-flip").click();
+  const back = page.locator(".cover.is-current .card-back");
+  const licenca = back.getByRole("link", { name: /creativecommons\.org\/licenses\/by\/4\.0/ });
+  await expect(licenca).toBeVisible();
+  await expect(licenca).toHaveAttribute("href", "https://creativecommons.org/licenses/by/4.0/");
+  await expect(licenca).toHaveAttribute("tabindex", "0");
+  await expect(back.getByRole("link", { name: /incompetech\.com/ })).toHaveAttribute(
+    "href",
+    /incompetech\.com/
+  );
+  // Clicar no link não toca/pausa nem favorita: abre nova aba.
+  await expect(licenca).toHaveAttribute("target", "_blank");
+  // O clique abre nova aba (a URL externa pode não carregar no ambiente de
+  // teste sem rede; o destino já foi conferido no href acima).
+  const popupPromise = page.waitForEvent("popup", { timeout: 5000 }).catch(() => null);
+  await licenca.click();
+  const popup = await popupPromise;
+  expect(popup).not.toBeNull();
+  await popup.close();
+  await expect(page.locator("body")).not.toHaveClass(/is-playing/);
+  await page.keyboard.press("Escape");
+  // Verso fechado volta a aria-hidden: confere o tabindex por seletor CSS.
+  await expect(back.locator('a[href*="creativecommons.org"]')).toHaveAttribute("tabindex", "-1");
+});

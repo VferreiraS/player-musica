@@ -22,4 +22,10 @@ O que ele faz:
 
 Limite honesto: serviços como o Spotify só liberam prévias curtas para players de fora, e músicas famosas de canais "no copyright" (NCS, TheFatRat) só podem ser usadas em vídeos com crédito — hospedar o MP3 num player é proibido pelos termos deles, então eu não coloquei. Música inteira aqui é demo do player, faixa licenciada com crédito ou o arquivo que eu mesmo adiciono. Músicas baixadas dentro do Apple Music ou do Spotify ficam guardadas nesses apps (proteção DRM) e não dá para trazer para cá — só entram arquivos que eu escolher. Se eu limpar os dados do site no navegador, a biblioteca salva some daqui (os arquivos originais continuam no aparelho).
 
+## Privacidade e créditos
+
+Tudo fica no aparelho: músicas adicionadas, favoritas, preferências e faixas baixadas para offline são guardadas só no navegador/aparelho, até você remover no app ou limpar os dados do site. Sem conta, sem e-mail, sem cookies e sem rastreadores/analytics; compartilhar manda só o link público. A página é hospedada no GitHub Pages, que como hospedeiro pode registrar dados técnicos de acesso (IP/navegador). A seção completa está dentro do app, no painel de estilo ("Privacidade e créditos") — texto informativo, revisão jurídica pendente.
+
+Créditos: faixas licenciadas de Kevin MacLeod (incompetech.com) sob [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), com crédito completo no verso de cada card e no [CREDITOS.md](CREDITOS.md). Contato/remoção de faixa: [issues do GitHub do projeto](https://github.com/VferreiraS/player-musica/issues). O código próprio e as demos originais estão sob a licença [MIT](LICENSE); as músicas licenciadas seguem a CC BY 4.0 dos titulares.
+
 Feito com HTML, CSS e JavaScript puros, sem custo e sem dependências.
