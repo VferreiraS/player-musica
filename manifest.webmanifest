@@ -1,12 +1,1 @@
-{
-  "name": "Aurora Player",
-  "short_name": "Aurora",
-  "description": "Meu player de música em tela cheia, com letra sincronizada gigante e temas de cor.",
-  "lang": "pt-BR",
-  "start_url": ".",
-  "scope": ".",
-  "display": "standalone",
-  "background_color": "#160b06",
-  "theme_color": "#1a0f0a",
-  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
-}
+{"background_color":"#160b06","description":"Meu player de música em tela cheia, com biblioteca offline das minhas músicas, letra sincronizada gigante e temas de cor.","display":"standalone","icons":[{"purpose":"any","sizes":"192x192","src":"icon-192.png","type":"image/png"},{"purpose":"any","sizes":"512x512","src":"icon-512.png","type":"image/png"},{"purpose":"maskable","sizes":"512x512","src":"icon-512.png","type":"image/png"},{"purpose":"any","sizes":"any","src":"icon.svg","type":"image/svg+xml"}],"lang":"pt-BR","name":"Aurora Player","scope":".","short_name":"Aurora","start_url":".","theme_color":"#1a0f0a"}

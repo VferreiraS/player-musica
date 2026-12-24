@@ -14,6 +14,9 @@ const types = {
   ".webmanifest": "application/manifest+json",
   ".svg": "image/svg+xml",
   ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".m4a": "audio/mp4",
   ".png": "image/png",
   ".md": "text/markdown; charset=utf-8"
 };
@@ -39,6 +42,7 @@ createServer((req, res) => {
     const start = match[1] ? Number(match[1]) : 0;
     const end = match[2] ? Number(match[2]) : stat.size - 1;
     res.writeHead(206, {
+      "Cache-Control": "no-cache",
       "Content-Type": type,
       "Content-Range": `bytes ${start}-${end}/${stat.size}`,
       "Accept-Ranges": "bytes",
@@ -48,6 +52,7 @@ createServer((req, res) => {
     return;
   }
   res.writeHead(200, {
+    "Cache-Control": "no-cache",
     "Content-Type": type,
     "Accept-Ranges": "bytes",
     "Content-Length": stat.size

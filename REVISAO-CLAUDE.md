@@ -128,3 +128,91 @@ PRODUTO e PESQUISA/ENG. REVERSA. Os 20 participam do projeto (regra de
   decisão de risco da frente 2 — rota B fica para depois, com teste em aparelho).
 
 Assinado: Equipe de Montagem (Capitão ARQUITETO coordenando) · elenco de 20 agentes.
+
+---
+
+## v3 (24/12/2026) — biblioteca do aparelho + offline
+
+Ordem do General: "Adicione uma opção de adicionar músicas já baixadas no
+aparelho, assim poderá ser possível ouvir off-line" + reforço "Equipe de
+montagem". Claude Code tentado primeiro, plano segue encerrado — feito na
+hora pelos 20 agentes em 5 frentes paralelas (arquitetura, UX/copy/a11y,
+segurança/privacidade/performance/mídia, testes, equipe de montagem;
+relatórios em `frentes-v3/`, fora do repo) e integrado/publicado pela
+**Equipe de Montagem**, ativa e visível do início ao fim.
+
+### Equipe de Montagem nesta missão (nominal)
+
+Núcleo executor: Capitão **ARQUITETO** (integração e decisão de publicar) ·
+1º Tenente **COBERTURA** (nada sem dono/teste) · 2º Tenente **VALIDADOR**
+(só passa o que provar funcionando) · Aspirantes **FRONTEND**,
+**DESIGNER UX/UI**, **MOBILE/PWA**, **MÍDIA**, **DADOS/SYNC**, **QUALIDADE**,
+**TESTES E2E**, **DEVOPS**, **DOCUMENTAÇÃO** — com **CIBERSEGURANÇA**,
+**PRIVACIDADE** e **PERFORMANCE** promovidos da reserva nesta missão
+(service worker + arquivo pessoal). Reserva: ACESSIBILIDADE, COPY/PT-BR,
+BACKEND, PRODUTO, PESQUISA/ENG. REVERSA. A montagem integrou biblioteca
+offline + service worker no player v2, resolveu conflitos, rodou
+quality/testes finais, publicou, verificou ao vivo e tirou os prints.
+
+### O que entrou na v3
+
+- **Minha biblioteca** (botão + vira a porta, com contador): botão grande
+  "Adicionar músicas do aparelho", seletor múltiplo (`multiple`,
+  MP3/M4A/AAC/WAV/FLAC/OGG), arrastar-e-soltar no desktop, importação
+  sequencial com progresso e cancelar, duplicada por nome+tamanho pulada
+  e contada, erros por arquivo em PT-BR, nota permanente do limite DRM
+  (Apple Music/Spotify não são acessíveis) antes do seletor.
+- **Persistência**: IndexedDB `aurora-player` v1 (stores `tracks`,
+  `audioBlobs`, `downloads`); arquivo + metadados + capa re-encodada em
+  JPEG 512 (nunca o APIC cru; só JPEG/PNG por magic bytes, teto 5 MB);
+  parser ID3 próprio com bounds (TIT2/TPE1/APIC, v2.3/v2.4, encodings
+  0–3), fallback nome do arquivo com split "Artista - Título"; validação
+  por extensão + magic bytes + `canPlayType` + probe de duração antes de
+  gravar; teto 100 MB/arquivo; favorito de música própria agora persiste
+  (fim do filtro por catálogo); remover uma/todas com Desfazer (7 s) e
+  confirmação em dois toques; espaço usado via `storage.estimate()`,
+  `storage.persist()` ao adicionar/baixar e aviso honesto se o navegador
+  puder limpar.
+- **Offline**: `sw.js` na raiz — shell em `aurora-shell-3.0.0`
+  (precache HTML/CSS/JS/ícones/manifest, navegação network-first com
+  fallback, assets stale-while-revalidate) × `aurora-audio-v1` estável e
+  intocável na atualização (limpeza só de shells antigos com prefixo);
+  allowlist fechada (GET, mesma origem, dentro do escopo, 8 MP3 exatos);
+  MP3 baixado servido do cache com Range 206 fatiado (seek offline).
+  Origem `vferreiras.github.io` é compartilhada: tudo com prefixo
+  `aurora-`, nenhuma limpeza genérica.
+- **Baixar para offline** nas 8 licenciadas CC BY (botão no card, item no
+  menu rápido e seção no painel + "Baixar todas"): fetch com progresso
+  real (ReadableStream), cancelar (AbortController), bytes no Cache
+  Storage + registro no IndexedDB, reprodução via blob URL (foge do bug
+  de Range do Safari), remover com Desfazer, reconciliação cache×registro
+  no boot, créditos mantidos no verso. CSP: `connect-src 'none'` →
+  `'self'` (fetch do download), `base-uri 'none'`; nada externo.
+- **Sem internet**: selo discreto "Sem internet · tocando o que está
+  salvo", licenciada não baixada avisa e não finge tocar, próxima/
+  aleatório pulam não salvas, busca marca "precisa de internet" e tem
+  teto de 40 resultados, layout do carrossel O(n) com janela de
+  visibilidade. Ícones PNG 192/512/maskable + apple-touch 180 e manifest
+  completo para instalação. Atalho `B` abre a biblioteca; Esc em camadas.
+- **Testes**: `quality-tests/v3.spec.mjs` novo (9 testes: adicionar 1 e
+  várias + duplicada + não-áudio, persistência e favorito pós-reload,
+  remover/desfazer/remover todas, MP3 real com ID3, SW + offline abre e
+  música salva toca, licenciada baixada toca e faz seek offline e não
+  baixada avisa, remover download com desfazer, axe 0 graves + alvos
+  44 px). `npm run quality` **0 erros**; suíte completa **31/31 verdes**
+  (v1+v2+v3). Bugs achados e corrigidos na montagem: `btn-upload` fora da
+  lista de elementos (quebrava a inicialização) e limpar o input antes de
+  copiar a lista de arquivos (importação vazia).
+
+### Pendências honestas da v3
+
+- Publicado ≠ testado no iPhone do General: seletor de arquivos do iOS
+  (só entrega o que ele escolher), IndexedDB/SW no Safari e no app
+  instalado (armazenamentos separados — biblioteca não migra entre eles),
+  despejo de dados do iOS após dias sem uso em aba, tela cheia.
+- Primeira visita precisa de internet para o service worker guardar o app.
+- M4A/OGG/FLAC entram sem título/artista/capa embutidos (só ID3/MP3 lê
+  metadados nesta versão); letra da música própria segue genérica.
+- Sem sincronização entre aparelhos (por desenho: nada sai do aparelho).
+
+Assinado: Equipe de Montagem (Capitão ARQUITETO coordenando) · elenco de 20 agentes.

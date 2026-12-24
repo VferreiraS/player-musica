@@ -14,10 +14,12 @@ O que ele faz:
 - Painel de estilo: Clássico, Cinemático ou Palco; foco na letra; 12 temas de cor
 - 6 faixas demo com capas e sons gerados pelo próprio player
 - 8 músicas conhecidas de Kevin MacLeod que o autor liberou com crédito (CC BY 4.0): Sneaky Snitch, Monkeys Spinning Monkeys, Carefree, Fluffing a Duck, Investigations, Wallpaper, Cipher e Hyperfun — créditos completos no verso de cada card e no [CREDITOS.md](CREDITOS.md)
-- Botão **+** para tocar música do meu aparelho (MP3 e outros áudios) — o arquivo fica só no aparelho, nada é enviado
+- Botão **+** abre **Minha biblioteca**: "Adicionar músicas do aparelho" guarda vários arquivos de uma vez (MP3, M4A, AAC, WAV, FLAC — ou arraste e solte no computador), com título/artista/capa lidos do arquivo quando existem. Suas músicas ficam **salvas no aparelho** (IndexedDB), favoritam de verdade, dá para remover uma ou todas (com Desfazer) e ver o espaço usado — nada é enviado para servidor nenhum
+- **Offline de verdade**: depois da primeira visita, o player abre sem internet (service worker); suas músicas salvas e as demos tocam offline, e as 8 licenciadas têm botão **Baixar para offline** (com progresso, cancelar e remover) para ficarem salvas também. Sem internet aparece um selo discreto e o que não está salvo avisa em vez de travar
+- Instale na tela de início (ícone próprio) para abrir como app; a biblioteca é do navegador/aparelho onde você adicionou
 - Compartilhar manda só o link público da música; suas favoritas e arquivos nunca saem do aparelho
-- Teclado: espaço toca/pausa, setas trocam de música, Shift+setas avança/volta 10s, `/` busca, `F` favorita, `Shift+F` só favoritas, `I` vira o card, `M` abre o menu, `Esc` volta
+- Teclado: espaço toca/pausa, setas trocam de música, Shift+setas avança/volta 10s, `/` busca, `F` favorita, `Shift+F` só favoritas, `I` vira o card, `M` abre o menu, `B` abre a biblioteca, `Esc` volta
 
-Limite honesto: serviços como o Spotify só liberam prévias curtas para players de fora, e músicas famosas de canais "no copyright" (NCS, TheFatRat) só podem ser usadas em vídeos com crédito — hospedar o MP3 num player é proibido pelos termos deles, então eu não coloquei. Música inteira aqui é demo do player, faixa licenciada com crédito ou o arquivo que eu mesmo adiciono.
+Limite honesto: serviços como o Spotify só liberam prévias curtas para players de fora, e músicas famosas de canais "no copyright" (NCS, TheFatRat) só podem ser usadas em vídeos com crédito — hospedar o MP3 num player é proibido pelos termos deles, então eu não coloquei. Música inteira aqui é demo do player, faixa licenciada com crédito ou o arquivo que eu mesmo adiciono. Músicas baixadas dentro do Apple Music ou do Spotify ficam guardadas nesses apps (proteção DRM) e não dá para trazer para cá — só entram arquivos que eu escolher. Se eu limpar os dados do site no navegador, a biblioteca salva some daqui (os arquivos originais continuam no aparelho).
 
 Feito com HTML, CSS e JavaScript puros, sem custo e sem dependências.

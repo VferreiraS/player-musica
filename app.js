@@ -1,9 +1,10 @@
 "use strict";
 
-/* Aurora Player v2 — código próprio, sem dependências.
+/* Aurora Player v3 — código próprio, sem dependências.
    Faixas demo: capas SVG geradas aqui e áudio ambiente gerado via WebAudio.
    Faixas licenciadas: MP3 de Kevin MacLeod (CC BY 4.0), créditos no verso do
-   card e no CREDITOS.md. Música do usuário: toca local, nada é enviado. */
+   card e no CREDITOS.md. Músicas do usuário: salvas no IndexedDB deste
+   aparelho para ouvir offline; nada é enviado para servidor nenhum. */
 
 var CANONICAL_URL = "https://vferreiras.github.io/player-musica/";
 var HEART_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
@@ -323,8 +324,6 @@ var UPLOAD_LYRICS = [
   "o Aurora Player", "toca do seu jeito"
 ];
 
-var CATALOG_IDS = DEMO_TRACKS.concat(LICENSED_TRACKS).map(function (t) { return t.id; });
-
 var state = {
   tracks: DEMO_TRACKS.concat(LICENSED_TRACKS),
   index: 0,
@@ -352,7 +351,11 @@ var els = {};
  "lyric-next", "search", "search-results", "style-panel", "theme-grid", "dock-thumb", "dock-title",
  "dock-artist", "seek", "volume", "time-current", "time-total", "btn-play", "btn-fav", "btn-flip",
  "btn-card-menu", "btn-fav-filter", "fav-count", "card-menu", "toast", "gesture-hint", "file-audio",
- "file-input", "live-status", "card-info", "clock-date", "clock-time", "backdrop-toggle"
+ "file-input", "live-status", "card-info", "clock-date", "clock-time", "backdrop-toggle",
+ "library-panel", "library-title", "library-list", "download-list", "library-empty",
+ "library-status", "library-count", "storage-info", "storage-note", "btn-clear-library",
+ "import-progress", "import-bar-fill", "offline-badge", "btn-download", "btn-upload", "undo-bar",
+ "undo-text", "drop-overlay"
 ].forEach(function (id) {
   els[id] = document.getElementById(id);
 });
@@ -386,7 +389,7 @@ function announce(message) {
   }, 2600);
 }
 
-/* ---------- Favoritos (só ids do catálogo persistem) ---------- */
+/* ---------- Favoritos (catálogo e biblioteca persistem) ---------- */
 
 var FAV_KEY = "aurora-favorites-v1";
 
@@ -395,7 +398,7 @@ function loadFavorites() {
     var raw = JSON.parse(localStorage.getItem(FAV_KEY) || "[]");
     if (Array.isArray(raw)) {
       state.favorites = raw.filter(function (id) {
-        return typeof id === "string" && CATALOG_IDS.indexOf(id) !== -1;
+        return typeof id === "string" && id.length < 120;
       });
     }
   } catch (e) { state.favorites = []; }
@@ -403,10 +406,7 @@ function loadFavorites() {
 
 function saveFavorites() {
   try {
-    var persisted = state.favorites.filter(function (id) {
-      return CATALOG_IDS.indexOf(id) !== -1;
-    });
-    localStorage.setItem(FAV_KEY, JSON.stringify(persisted));
+    localStorage.setItem(FAV_KEY, JSON.stringify(state.favorites));
   } catch (e) { /* sem armazenamento, segue o jogo */ }
 }
 
@@ -442,7 +442,7 @@ var audio = {
   ctx: null, master: null, analyser: null, sources: [],
   timer: null, nextBarTime: 0, nextBar: 0,
   startedAt: 0, offset: 0,
-  fileEl: els["file-audio"], loadedFileId: null, uploadUrl: null
+  fileEl: els["file-audio"], loadedFileId: null, fileUrl: null, loadToken: 0, pendingSeek: null
 };
 
 function ensureCtx() {
@@ -556,11 +556,44 @@ function isFileTrack(track) {
 }
 
 function loadFileTrack(track) {
-  if (audio.loadedFileId === track.id) { return; }
-  audio.fileEl.pause();
-  audio.fileEl.src = track.kind === "upload" ? audio.uploadUrl : track.src;
-  audio.fileEl.volume = state.volume;
+  if (audio.loadedFileId === track.id && audio.fileEl.src) {
+    return Promise.resolve(true);
+  }
+  var token = ++audio.loadToken;
   audio.loadedFileId = track.id;
+  audio.fileEl.pause();
+  function setSrc(url) {
+    if (token !== audio.loadToken) {
+      if (url.indexOf("blob:") === 0) { URL.revokeObjectURL(url); }
+      return false;
+    }
+    var old = audio.fileUrl;
+    audio.fileUrl = url.indexOf("blob:") === 0 ? url : null;
+    audio.fileEl.src = url;
+    audio.fileEl.volume = state.volume;
+    if (old && old !== url) { URL.revokeObjectURL(old); }
+    if (audio.pendingSeek && audio.pendingSeek.id === track.id) {
+      try { audio.fileEl.currentTime = audio.pendingSeek.time; } catch (e) { /* aplica no metadata */ }
+    }
+    return true;
+  }
+  if (track.kind === "upload") {
+    return getAudioBlob(track.id).then(function (blob) {
+      if (!blob) { throw new Error("arquivo não encontrado no aparelho"); }
+      return setSrc(URL.createObjectURL(blob));
+    });
+  }
+  if (track.kind === "licensed" && downloadedIds[track.id] && window.caches) {
+    return caches.open(AUDIO_CACHE).then(function (cache) {
+      return cache.match(licensedUrl(track));
+    }).then(function (resp) {
+      if (!resp) { return setSrc(track.src); }
+      return resp.blob().then(function (blob) {
+        return setSrc(URL.createObjectURL(blob));
+      });
+    }).catch(function () { return setSrc(track.src); });
+  }
+  return Promise.resolve(setSrc(track.src));
 }
 
 function position() {
@@ -590,19 +623,34 @@ function setPlayingUI() {
 
 function play() {
   var track = currentTrack();
+  if (isFileTrack(track) && track.kind === "licensed" && !navigator.onLine && !isDownloaded(track)) {
+    state.playing = false;
+    setPlayingUI();
+    announce("“" + track.title + "” ainda não está salva neste aparelho. " +
+      "Conecte à internet ou baixe para offline na biblioteca (botão +).");
+    return;
+  }
   state.playing = true;
   if (isFileTrack(track)) {
-    loadFileTrack(track);
-    var promise = audio.fileEl.play();
-    if (promise && promise.catch) {
-      promise.catch(function () {
-        if (currentTrack() === track && state.playing) {
-          state.playing = false;
-          setPlayingUI();
-          announce("Não consegui tocar “" + track.title + "” agora. Toque de novo para tentar.");
-        }
-      });
-    }
+    loadFileTrack(track).then(function (ok) {
+      if (!ok || currentTrack() !== track || !state.playing) { return; }
+      var promise = audio.fileEl.play();
+      if (promise && promise.catch) {
+        promise.catch(function () {
+          if (currentTrack() === track && state.playing) {
+            state.playing = false;
+            setPlayingUI();
+            announce("Não consegui tocar “" + track.title + "” agora. Toque de novo para tentar.");
+          }
+        });
+      }
+    }).catch(function () {
+      if (currentTrack() === track) {
+        state.playing = false;
+        setPlayingUI();
+        announce("Não consegui abrir “" + track.title + "” neste aparelho.");
+      }
+    });
   } else {
     startDemo(audio.offset >= track.duration ? 0 : audio.offset);
   }
@@ -629,8 +677,10 @@ function seekTo(seconds) {
   var total = duration();
   var target = Math.max(0, Math.min(seconds, total > 0 ? total - 0.05 : seconds));
   if (isFileTrack(track)) {
-    loadFileTrack(track);
-    try { audio.fileEl.currentTime = target; } catch (e) { /* metadata ainda carregando */ }
+    audio.pendingSeek = { id: track.id, time: target };
+    loadFileTrack(track).then(function () {
+      try { audio.fileEl.currentTime = target; } catch (e) { /* aplica no metadata */ }
+    }).catch(function () { /* erro tratado no play */ });
   } else if (state.playing) {
     startDemo(target);
   } else {
@@ -650,8 +700,8 @@ function selectTrack(index, autoplay) {
   state.lyricLine = -1;
   var track = currentTrack();
   if (isFileTrack(track)) {
-    loadFileTrack(track);
-    try { audio.fileEl.currentTime = 0; } catch (e) { /* metadata ainda carregando */ }
+    audio.pendingSeek = { id: track.id, time: 0 };
+    loadFileTrack(track).catch(function () { /* erro tratado no play */ });
   } else {
     audio.fileEl.pause();
   }
@@ -673,15 +723,29 @@ function stepTrack(dir, autoplay) {
   var view = viewIndices();
   var pos = view.indexOf(state.index);
   if (pos === -1) { pos = 0; }
-  selectTrack(view[(pos + dir + view.length) % view.length], autoplay);
+  var target = view[(pos + dir + view.length) % view.length];
+  if (!navigator.onLine) {
+    /* sem internet, pula licenciada não baixada em vez de travar nela */
+    for (var step = 1; step <= view.length; step++) {
+      var candidate = view[(pos + dir * step % view.length + view.length) % view.length];
+      if (isAvailableOffline(state.tracks[candidate])) { target = candidate; break; }
+    }
+  }
+  selectTrack(target, autoplay);
 }
 
 function nextTrack(autoplay) {
   var view = viewIndices();
   if (state.shuffle && view.length > 1) {
+    var pool = navigator.onLine ? view : view.filter(function (i) {
+      return isAvailableOffline(state.tracks[i]);
+    });
+    if (!pool.length) { pool = view; }
     var pick = state.index;
-    while (pick === state.index) {
-      pick = view[Math.floor(Math.random() * view.length)];
+    var guard = 0;
+    while (pick === state.index && guard < 40) {
+      pick = pool[Math.floor(Math.random() * pool.length)];
+      guard += 1;
     }
     selectTrack(pick, autoplay);
   } else {
@@ -778,8 +842,12 @@ function buildCardBack(track) {
     line("back-license", track.licenseUrl);
     line("back-license", "Fonte oficial: " + track.sourceUrl);
     line("back-license", "Alteração: áudio re-encodado para MP3 128 kbps. Capa e textos de clima são originais do Aurora Player.");
+    line("back-license", isDownloaded(track)
+      ? "Baixada neste aparelho: toca sem internet."
+      : "Toque no botão de baixar para salvar e ouvir offline.");
   } else if (track.kind === "upload") {
-    line("back-license", "Arquivo seu, tocando direto do aparelho. Nada é enviado para servidor nenhum.");
+    line("back-license", "Arquivo seu, salvo neste aparelho para ouvir offline. Nada é enviado para servidor nenhum.");
+    if (track.fileName) { line("back-license", "Arquivo: " + track.fileName); }
   } else {
     line("back-license", "Faixa demo gerada no navegador — capa, letra e som originais do Aurora Player.");
   }
@@ -802,7 +870,7 @@ function buildCoverflow() {
     inner.className = "card-inner";
     var front = document.createElement("span");
     front.className = "card-face card-front";
-    front.innerHTML = coverSvg(track);
+    fillCover(front, track);
 
     var glare = document.createElement("span");
     glare.className = "card-glare";
@@ -815,6 +883,19 @@ function buildCoverflow() {
       seal.setAttribute("aria-hidden", "true");
       seal.textContent = "Licenciada";
       front.appendChild(seal);
+      if (isDownloaded(track)) {
+        var dlSeal = document.createElement("span");
+        dlSeal.className = "downloaded-seal";
+        dlSeal.setAttribute("aria-hidden", "true");
+        dlSeal.textContent = "Baixada · offline";
+        front.appendChild(dlSeal);
+      }
+    } else if (track.kind === "upload") {
+      var ownSeal = document.createElement("span");
+      ownSeal.className = "downloaded-seal";
+      ownSeal.setAttribute("aria-hidden", "true");
+      ownSeal.textContent = "Minha · offline";
+      front.appendChild(ownSeal);
     }
 
     var badge = document.createElement("span");
@@ -861,11 +942,13 @@ function buildCoverflow() {
 function layoutCoverflow(pos) {
   if (pos === undefined) { pos = viewPos; }
   var view = viewIndices();
+  var inView = {};
+  view.forEach(function (idx) { inView[idx] = true; });
   var covers = els.coverflow.children;
   var dragging = els.coverflow.classList.contains("is-dragging");
   var j;
   for (j = 0; j < covers.length; j++) {
-    if (view.indexOf(j) === -1) {
+    if (!inView[j]) {
       covers[j].hidden = true;
     } else if (covers[j].hidden) {
       covers[j].hidden = false;
@@ -885,6 +968,7 @@ function layoutCoverflow(pos) {
       " rotateY(" + clamp(-offset * 34 + (offset > 0 ? 8 : -8) * lift, -68, 68) + "deg)" +
       " scale(" + (1 - 0.22 * near + 0.06 * lift) + ")";
     el.style.opacity = abs > 2.4 ? "0" : String(1 - 0.55 * near + 0.3 * lift);
+    el.style.visibility = abs > 2.4 ? "hidden" : "visible";
     el.style.filter = dragging || abs < 0.05
       ? "brightness(" + (1 - 0.25 * near + 0.25 * lift) + ")"
       : "blur(" + 1.5 * near + "px) brightness(" + (1 - 0.25 * near + 0.25 * lift) + ")";
@@ -910,12 +994,14 @@ function renderTrack() {
   var track = currentTrack();
   layoutCoverflow(viewPos);
   applyColors();
-  els["dock-thumb"].innerHTML = coverSvg(track);
+  fillCover(els["dock-thumb"], track);
   els["dock-title"].textContent = track.title;
   els["dock-artist"].textContent = track.artist;
   document.title = track.kind === "upload" ? "Minha música — Aurora Player" : track.title + " — Aurora Player";
   state.lyricLine = -1;
   refreshFavUI();
+  updateDownloadBtn();
+  if (!els["library-panel"].hidden) { renderLibrary(); }
   updateLyrics(position());
   updateProgress();
 }
@@ -1239,7 +1325,7 @@ function cardInfoText(track) {
   if (track.kind === "licensed") {
     parts.push(track.credit + ". Licensed under " + track.license + " " + track.licenseUrl);
   } else if (track.kind === "upload") {
-    parts.push("Arquivo seu, tocando direto do aparelho.");
+    parts.push("Arquivo seu, salvo neste aparelho para ouvir offline.");
   } else {
     parts.push("Faixa demo gerada no navegador, capa, letra e som originais do Aurora Player.");
   }
@@ -1320,6 +1406,15 @@ function openCardMenu(index, x, y, returnFocus, viaLongpress) {
   menu.querySelector('[data-menu="flip"]').textContent =
     state.flipped && index === state.index ? "Ver capa do card" : "Ver verso do card";
   menu.querySelector('[data-menu="fullscreen"]').hidden = !document.fullscreenEnabled;
+  var dlItem = menu.querySelector('[data-menu="download"]');
+  var rmItem = menu.querySelector('[data-menu="remove"]');
+  dlItem.hidden = track.kind !== "licensed";
+  if (track.kind === "licensed") {
+    dlItem.textContent = downloading[track.id]
+      ? "Cancelar download (" + downloading[track.id].pct + "%)"
+      : isDownloaded(track) ? "Remover download offline" : "Baixar para offline";
+  }
+  rmItem.hidden = track.kind !== "upload";
   els["style-panel"].hidden = true;
   document.getElementById("btn-style").setAttribute("aria-expanded", "false");
   menu.hidden = false;
@@ -1358,6 +1453,13 @@ function runMenuAction(action) {
   } else if (action === "flip") {
     if (index !== state.index) { selectTrack(index, state.playing); }
     setFlipped(!state.flipped || index !== state.index);
+  } else if (action === "download") {
+    var dlTrack = state.tracks[index];
+    if (downloading[dlTrack.id]) { cancelDownload(dlTrack); }
+    else if (isDownloaded(dlTrack)) { removeDownload(dlTrack); }
+    else { downloadLicensed(dlTrack); }
+  } else if (action === "remove") {
+    removeLibraryTrack(state.tracks[index].id);
   } else if (action === "share") {
     shareTrack(index);
   } else if (action === "fullscreen") {
@@ -1386,22 +1488,26 @@ function renderSearch(query) {
     empty.className = "search-empty";
     empty.textContent = state.favOnly
       ? "Nenhuma favorita com esse nome. Mostre todas as músicas ou confira a escrita."
-      : "Nenhuma música encontrada. Adicione um arquivo seu no botão +.";
+      : "Nenhuma música encontrada. Adicione arquivos seus no botão + (Minha biblioteca).";
     box.appendChild(empty);
   }
-  matches.forEach(function (item) {
+  matches.slice(0, 40).forEach(function (item) {
     var li = document.createElement("li");
     var btn = document.createElement("button");
     btn.type = "button";
     btn.className = "search-item" + (item.i === state.index ? " is-current" : "");
     var thumb = document.createElement("span");
     thumb.className = "search-thumb";
-    thumb.innerHTML = coverSvg(item.track);
+    fillCover(thumb, item.track);
     var text = document.createElement("span");
     var strong = document.createElement("strong");
     strong.textContent = item.track.title + (isFav(item.track.id) ? " ♥" : "");
     var span = document.createElement("span");
-    span.textContent = item.track.artist + (item.track.kind === "licensed" ? " · Licenciada" : "");
+    span.textContent = item.track.artist +
+      (item.track.kind === "licensed"
+        ? isDownloaded(item.track) ? " · Licenciada · baixada" : " · Licenciada"
+        : item.track.kind === "upload" ? " · Minha · offline" : "") +
+      (!navigator.onLine && !isAvailableOffline(item.track) ? " · precisa de internet" : "");
     text.appendChild(strong);
     text.appendChild(span);
     btn.appendChild(thumb);
@@ -1421,43 +1527,958 @@ function renderSearch(query) {
   box.hidden = false;
 }
 
-/* ---------- Upload local ---------- */
+/* ---------- Biblioteca pessoal offline (v3) ----------
+   Músicas do aparelho ficam no IndexedDB (arquivo + metadados + capa
+   re-encodada) e tocam sem internet. Licenciadas baixadas ficam no
+   Cache Storage (aurora-audio-v1) com registro no IndexedDB.
+   Nada sai do aparelho: sem servidor, sem envio, sem custo. */
 
-function addUpload(file) {
-  if (!file) { return; }
-  if (file.size > 100 * 1024 * 1024) {
-    announce("Esse arquivo é grande demais para tocar aqui (limite de 100 MB).");
-    return;
-  }
-  if (audio.uploadUrl) { URL.revokeObjectURL(audio.uploadUrl); }
-  audio.uploadUrl = URL.createObjectURL(file);
-  var rawName = file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ");
-  var name = rawName.split("").filter(function (ch) {
+var DB_NAME = "aurora-player";
+var AUDIO_CACHE = "aurora-audio-v1";
+var MAX_FILE_BYTES = 100 * 1024 * 1024;
+var libraryTracks = [];
+var downloadedIds = {};
+var downloading = {};
+var importState = null;
+var pendingUndo = null;
+var undoTimer = null;
+var dbPromise = null;
+var clearConfirmTimer = null;
+
+function cleanText(value, max) {
+  var text = String(value || "").split("").filter(function (ch) {
     var code = ch.charCodeAt(0);
     return code > 31 && code !== 127 && !(code >= 0x200b && code <= 0x200f) &&
       !(code >= 0x202a && code <= 0x202e) && !(code >= 0x2066 && code <= 0x2069);
-  }).join("").trim().slice(0, 80) || "Minha música";
-  var palettes = [
-    ["#ff8a3d", "#7a2e5c", "#ffd23d"], ["#2fb9ff", "#123a6d", "#7df0d4"],
-    ["#9b5cff", "#2c1454", "#ff7ad9"], ["#4ecb71", "#14532d", "#d7f75b"]
-  ];
-  var palette = palettes[state.tracks.length % palettes.length];
-  var motifs = ["sun", "wave", "moon", "flower"];
-  var track = {
-    id: "upload-" + Date.now(), kind: "upload", title: name, artist: "Do meu aparelho",
-    motif: motifs[state.tracks.length % motifs.length], colors: palette,
-    duration: 0, tempo: 100, lyrics: UPLOAD_LYRICS,
-    note: "Sua música, direto do aparelho."
+  }).join("").replace(/\s+/g, " ").trim();
+  return text.slice(0, max || 90);
+}
+
+function formatBytes(bytes) {
+  if (!bytes || bytes < 0) { return "0 MB"; }
+  if (bytes < 1024 * 1024) { return Math.max(1, Math.round(bytes / 1024)) + " KB"; }
+  var mb = bytes / (1024 * 1024);
+  if (mb < 1024) { return mb.toFixed(mb < 10 ? 1 : 0).replace(".", ",") + " MB"; }
+  return (mb / 1024).toFixed(1).replace(".", ",") + " GB";
+}
+
+function idbOpen() {
+  if (dbPromise) { return dbPromise; }
+  dbPromise = new Promise(function (resolve, reject) {
+    if (!window.indexedDB) { reject(new Error("IndexedDB indisponível")); return; }
+    var req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = function () {
+      var db = req.result;
+      if (!db.objectStoreNames.contains("tracks")) { db.createObjectStore("tracks", { keyPath: "id" }); }
+      if (!db.objectStoreNames.contains("audioBlobs")) { db.createObjectStore("audioBlobs"); }
+      if (!db.objectStoreNames.contains("downloads")) { db.createObjectStore("downloads", { keyPath: "id" }); }
+    };
+    req.onsuccess = function () { resolve(req.result); };
+    req.onerror = function () { reject(req.error); };
+  });
+  return dbPromise;
+}
+
+function idbRequest(req) {
+  return new Promise(function (resolve, reject) {
+    req.onsuccess = function () { resolve(req.result); };
+    req.onerror = function () { reject(req.error); };
+  });
+}
+
+function idbTx(stores, mode, work) {
+  return idbOpen().then(function (db) {
+    return new Promise(function (resolve, reject) {
+      var tx = db.transaction(stores, mode);
+      tx.oncomplete = function () { resolve(); };
+      tx.onerror = function () { reject(tx.error); };
+      tx.onabort = function () { reject(tx.error || new Error("Transação cancelada")); };
+      try { work(tx); } catch (e) { try { tx.abort(); } catch (ignored) { /* já abortada */ } reject(e); }
+    });
+  });
+}
+
+function idbGetAll(store) {
+  return idbOpen().then(function (db) {
+    return idbRequest(db.transaction(store, "readonly").objectStore(store).getAll());
+  });
+}
+
+function saveLibraryTrack(track, file) {
+  var record = {
+    id: track.id, title: track.title, artist: track.artist, duration: track.duration,
+    fileName: track.fileName, size: track.size, addedAt: track.addedAt,
+    colors: track.colors, motif: track.motif, coverBlob: track.coverBlob || null
   };
-  state.tracks = state.tracks.filter(function (t) { return t.kind !== "upload"; });
-  state.tracks.push(track);
-  audio.loadedFileId = null;
-  if (state.favOnly) {
-    state.favOnly = false;
+  function write(data) {
+    return idbTx(["tracks", "audioBlobs"], "readwrite", function (tx) {
+      tx.objectStore("tracks").put(record);
+      tx.objectStore("audioBlobs").put({ data: data, type: file.type || "audio/mpeg" }, track.id);
+    });
   }
+  return write(file).catch(function () {
+    /* Safari antigo pode recusar Blob no IndexedDB: guarda os bytes. */
+    return file.arrayBuffer().then(function (buffer) { return write(buffer); });
+  });
+}
+
+function getAudioBlob(id) {
+  return idbOpen().then(function (db) {
+    return idbRequest(db.transaction("audioBlobs", "readonly").objectStore("audioBlobs").get(id));
+  }).then(function (saved) {
+    if (!saved) { return null; }
+    if (saved.data instanceof Blob) { return saved.data; }
+    if (saved.data) { return new Blob([saved.data], { type: saved.type || "audio/mpeg" }); }
+    return null;
+  });
+}
+
+function deleteLibraryRecord(id) {
+  return idbTx(["tracks", "audioBlobs"], "readwrite", function (tx) {
+    tx.objectStore("tracks").delete(id);
+    tx.objectStore("audioBlobs").delete(id);
+  });
+}
+
+function trackFromRecord(record) {
+  return {
+    id: record.id, kind: "upload", title: record.title, artist: record.artist,
+    motif: record.motif || "sun", colors: record.colors || ["#ff8a3d", "#7a2e5c", "#ffd23d"],
+    duration: record.duration || 0, tempo: 100, lyrics: UPLOAD_LYRICS,
+    note: "Sua música, salva neste aparelho para ouvir offline.",
+    fileName: record.fileName, size: record.size, addedAt: record.addedAt,
+    coverBlob: record.coverBlob || null, coverUrl: null
+  };
+}
+
+function coverUrlOf(track) {
+  if (track.coverBlob && !track.coverUrl) {
+    track.coverUrl = URL.createObjectURL(track.coverBlob);
+  }
+  return track.coverUrl || null;
+}
+
+function fillCover(el, track) {
+  var url = coverUrlOf(track);
+  el.innerHTML = "";
+  if (url) {
+    var img = document.createElement("img");
+    img.className = "cover-photo";
+    img.alt = "";
+    img.src = url;
+    el.appendChild(img);
+  } else {
+    el.innerHTML = coverSvg(track);
+  }
+}
+
+function rebuildTracks(keepId, fallbackIndex) {
+  var currentId = keepId || (currentTrack() && currentTrack().id);
+  state.tracks = DEMO_TRACKS.concat(LICENSED_TRACKS).concat(libraryTracks);
+  var found = state.tracks.findIndex(function (t) { return t.id === currentId; });
+  state.index = found !== -1 ? found : clamp(fallbackIndex || 0, 0, state.tracks.length - 1);
   buildCoverflow();
-  viewPos = viewPosOf(state.tracks.length - 1);
-  selectTrack(state.tracks.length - 1, true);
+  viewPos = viewPosOf(state.index);
+  renderTrack();
+  layoutCoverflow(viewPos);
+  renderLibrary();
+  updateLibraryCount();
+}
+
+function updateLibraryCount() {
+  var badge = els["library-count"];
+  if (!badge) { return; }
+  badge.textContent = String(libraryTracks.length);
+  badge.hidden = libraryTracks.length === 0;
+  els["btn-upload"].setAttribute("aria-label",
+    "Minha biblioteca: adicionar músicas do aparelho e ouvir offline" +
+    (libraryTracks.length ? " (" + libraryTracks.length + " suas salvas)" : ""));
+}
+
+function loadLibrary() {
+  return idbGetAll("tracks").then(function (records) {
+    records.sort(function (a, b) { return (a.addedAt || 0) - (b.addedAt || 0); });
+    libraryTracks = records.map(trackFromRecord);
+    var keepId = currentTrack() && currentTrack().id;
+    rebuildTracks(keepId, state.index);
+  }).catch(function () {
+    renderLibrary();
+    updateLibraryCount();
+  });
+}
+
+/* ---------- Metadados ID3 (parser próprio, com limites) ---------- */
+
+function decodeId3Text(bytes, encoding) {
+  var view = bytes;
+  try {
+    if (encoding === 3) { return new TextDecoder("utf-8").decode(view); }
+    if (encoding === 1 || encoding === 2) {
+      var label = "utf-16le";
+      if (view.length >= 2 && view[0] === 0xfe && view[1] === 0xff) { label = "utf-16be"; }
+      return new TextDecoder(label).decode(view);
+    }
+    return new TextDecoder("iso-8859-1").decode(view);
+  } catch (e) {
+    return "";
+  }
+}
+
+function reencodeCover(blob) {
+  if (!window.createImageBitmap || !document.createElement("canvas").toBlob) {
+    return Promise.resolve(null);
+  }
+  return createImageBitmap(blob).then(function (bitmap) {
+    var size = 512;
+    var canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    var ctx = canvas.getContext("2d");
+    var scale = Math.max(size / bitmap.width, size / bitmap.height);
+    var w = bitmap.width * scale;
+    var h = bitmap.height * scale;
+    ctx.drawImage(bitmap, (size - w) / 2, (size - h) / 2, w, h);
+    if (bitmap.close) { bitmap.close(); }
+    return new Promise(function (resolve) {
+      canvas.toBlob(function (out) { resolve(out || null); }, "image/jpeg", 0.85);
+    });
+  }).catch(function () { return null; });
+}
+
+function parseId3(file) {
+  var empty = { title: "", artist: "", coverBlob: null };
+  if (!/\.mp3$/i.test(file.name) && file.type !== "audio/mpeg") {
+    return Promise.resolve(empty);
+  }
+  return file.slice(0, 10).arrayBuffer().then(function (headBuffer) {
+    var head = new Uint8Array(headBuffer);
+    if (head.length < 10 || head[0] !== 0x49 || head[1] !== 0x44 || head[2] !== 0x33) {
+      return empty;
+    }
+    var major = head[3];
+    var tagSize = ((head[6] & 0x7f) << 21) | ((head[7] & 0x7f) << 14) |
+      ((head[8] & 0x7f) << 7) | (head[9] & 0x7f);
+    if (tagSize <= 0 || tagSize > 16 * 1024 * 1024) { return empty; }
+    return file.slice(10, 10 + Math.min(tagSize, file.size - 10)).arrayBuffer()
+      .then(function (buffer) {
+        var bytes = new Uint8Array(buffer);
+        var out = { title: "", artist: "", coverBlob: null };
+        var pos = 0;
+        var frames = 0;
+        while (pos + 10 <= bytes.length && frames < 200) {
+          var id = String.fromCharCode(bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]);
+          if (!/^[A-Z0-9]{4}$/.test(id)) { break; }
+          var size;
+          if (major === 4) {
+            size = ((bytes[pos + 4] & 0x7f) << 21) | ((bytes[pos + 5] & 0x7f) << 14) |
+              ((bytes[pos + 6] & 0x7f) << 7) | (bytes[pos + 7] & 0x7f);
+          } else {
+            size = (bytes[pos + 4] << 24) | (bytes[pos + 5] << 16) |
+              (bytes[pos + 6] << 8) | bytes[pos + 7];
+          }
+          if (size <= 0 || pos + 10 + size > bytes.length) { break; }
+          var frame = bytes.subarray(pos + 10, pos + 10 + size);
+          frames += 1;
+          if ((id === "TIT2" || id === "TPE1") && frame.length > 1) {
+            var text = cleanText(decodeId3Text(frame.subarray(1), frame[0]).replace(/\0/g, " "), 90);
+            if (id === "TIT2" && text) { out.title = text; }
+            if (id === "TPE1" && text) { out.artist = text; }
+          } else if (id === "APIC" && frame.length > 4 && !out.coverBlob) {
+            var encoding = frame[0];
+            var cursor = 1;
+            while (cursor < frame.length && frame[cursor] !== 0) { cursor += 1; }
+            cursor += 2; /* fim do mime + tipo da imagem */
+            if (encoding === 1 || encoding === 2) {
+              while (cursor + 1 < frame.length && !(frame[cursor] === 0 && frame[cursor + 1] === 0)) {
+                cursor += 2;
+              }
+              cursor += 2;
+            } else {
+              while (cursor < frame.length && frame[cursor] !== 0) { cursor += 1; }
+              cursor += 1;
+            }
+            if (cursor < frame.length) {
+              var image = frame.subarray(cursor);
+              var isJpeg = image[0] === 0xff && image[1] === 0xd8;
+              var isPng = image[0] === 0x89 && image[1] === 0x50 && image[2] === 0x4e && image[3] === 0x47;
+              if ((isJpeg || isPng) && image.length <= 5 * 1024 * 1024) {
+                out.coverBlob = new Blob([image.slice()], { type: isJpeg ? "image/jpeg" : "image/png" });
+              }
+            }
+          }
+          pos += 10 + size;
+        }
+        if (out.coverBlob) {
+          return reencodeCover(out.coverBlob).then(function (safe) {
+            out.coverBlob = safe;
+            return out;
+          });
+        }
+        return out;
+      });
+  }).catch(function () { return empty; });
+}
+
+/* ---------- Importação ---------- */
+
+var AUDIO_TYPES = {
+  mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", wav: "audio/wav",
+  flac: "audio/flac", ogg: "audio/ogg", opus: "audio/ogg; codecs=opus"
+};
+
+function fileExtension(name) {
+  var match = /\.([^.]+)$/.exec(name || "");
+  return match ? match[1].toLowerCase() : "";
+}
+
+function looksLikeAudio(bytes) {
+  if (bytes.length < 4) { return false; }
+  var text4 = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
+  if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) { return true; }
+  if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) { return true; }
+  if (text4 === "RIFF" || text4 === "fLaC" || text4 === "OggS") { return true; }
+  if (bytes.length >= 8 && String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]) === "ftyp") {
+    return true;
+  }
+  return false;
+}
+
+function probeDuration(file) {
+  return new Promise(function (resolve) {
+    var url = URL.createObjectURL(file);
+    var probe = document.createElement("audio");
+    var done = false;
+    function finish(value) {
+      if (done) { return; }
+      done = true;
+      probe.removeAttribute("src");
+      URL.revokeObjectURL(url);
+      resolve(value);
+    }
+    probe.preload = "metadata";
+    probe.addEventListener("loadedmetadata", function () {
+      finish(isFinite(probe.duration) && probe.duration > 0 ? probe.duration : 0);
+    });
+    probe.addEventListener("error", function () { finish(0); });
+    setTimeout(function () { finish(0); }, 8000);
+    probe.src = url;
+  });
+}
+
+function titleFromFileName(name) {
+  var raw = cleanText(name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " "), 90);
+  var parts = raw.split(/\s+-\s+/);
+  if (parts.length >= 2 && parts[0] && parts.slice(1).join(" - ")) {
+    return { artist: cleanText(parts[0], 90), title: cleanText(parts.slice(1).join(" - "), 90) };
+  }
+  return { artist: "", title: raw || "Minha música" };
+}
+
+function setLibraryStatus(message) {
+  var box = els["library-status"];
+  if (!box) { return; }
+  box.textContent = message || "";
+  box.hidden = !message;
+}
+
+function requestPersistentStorage() {
+  if (navigator.storage && navigator.storage.persist) {
+    navigator.storage.persist().catch(function () { /* segue sem garantia */ });
+  }
+}
+
+function addFiles(fileList) {
+  var files = Array.prototype.slice.call(fileList || []);
+  if (!files.length || importState) { return Promise.resolve(); }
+  importState = { cancelled: false, total: files.length, done: 0 };
+  els["import-progress"].hidden = false;
+  els["import-bar-fill"].style.width = "0%";
+  setLibraryStatus("Adicionando " + files.length + (files.length === 1 ? " música…" : " músicas…"));
+  requestPersistentStorage();
+
+  var added = [];
+  var skipped = 0;
+  var errors = [];
+  var seen = {};
+  libraryTracks.forEach(function (t) { seen[(t.fileName || "").toLowerCase() + "|" + t.size] = true; });
+
+  function step(index) {
+    if (importState.cancelled || index >= files.length) {
+      return finishImport(added, skipped, errors, importState.cancelled);
+    }
+    var file = files[index];
+    importState.done = index;
+    els["import-bar-fill"].style.width = Math.round((index / files.length) * 100) + "%";
+    setLibraryStatus("Adicionando " + (index + 1) + " de " + files.length + ": " + cleanText(file.name, 60));
+
+    return importOne(file, seen).then(function (result) {
+      if (result.track) { added.push(result.track); }
+      else if (result.duplicate) { skipped += 1; }
+      else if (result.error) { errors.push(cleanText(file.name, 50) + " — " + result.error); }
+      return step(index + 1);
+    });
+  }
+  return step(0);
+}
+
+function importOne(file, seen) {
+  var ext = fileExtension(file.name);
+  var mime = AUDIO_TYPES[ext] || file.type || "";
+  if (!AUDIO_TYPES[ext] && file.type.indexOf("audio/") !== 0) {
+    return Promise.resolve({ error: "não é um arquivo de música (use MP3, M4A, AAC, WAV ou FLAC)" });
+  }
+  if (file.size > MAX_FILE_BYTES) {
+    return Promise.resolve({ error: "arquivo grande demais (limite de 100 MB por música)" });
+  }
+  if (file.size === 0) {
+    return Promise.resolve({ error: "arquivo vazio" });
+  }
+  var fingerprint = file.name.toLowerCase() + "|" + file.size;
+  if (seen[fingerprint]) { return Promise.resolve({ duplicate: true }); }
+  seen[fingerprint] = true;
+  var probeEl = document.createElement("audio");
+  if (mime && probeEl.canPlayType && probeEl.canPlayType(mime) === "") {
+    return Promise.resolve({ error: "este navegador não toca esse formato" });
+  }
+  return file.slice(0, 16).arrayBuffer().then(function (buffer) {
+    if (!looksLikeAudio(new Uint8Array(buffer))) {
+      return { error: "não parece um arquivo de música válido" };
+    }
+    return probeDuration(file).then(function (duration) {
+      if (!duration) {
+        return { error: "não consegui ler essa música neste navegador" };
+      }
+      return parseId3(file).then(function (meta) {
+        var fromName = titleFromFileName(file.name);
+        var palettes = [
+          ["#ff8a3d", "#7a2e5c", "#ffd23d"], ["#2fb9ff", "#123a6d", "#7df0d4"],
+          ["#9b5cff", "#2c1454", "#ff7ad9"], ["#4ecb71", "#14532d", "#d7f75b"],
+          ["#ff5d8f", "#6d1b4d", "#ffd23d"], ["#d9a441", "#4a2c0a", "#ffe9a8"]
+        ];
+        var motifs = ["sun", "wave", "moon", "flower"];
+        var seed = libraryTracks.length;
+        var track = {
+          id: "u_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 9),
+          kind: "upload",
+          title: meta.title || fromName.title,
+          artist: meta.artist || fromName.artist || "Do meu aparelho",
+          motif: motifs[seed % motifs.length],
+          colors: palettes[seed % palettes.length],
+          duration: duration, tempo: 100, lyrics: UPLOAD_LYRICS,
+          note: "Sua música, salva neste aparelho para ouvir offline.",
+          fileName: file.name, size: file.size, addedAt: Date.now(),
+          coverBlob: meta.coverBlob || null, coverUrl: null
+        };
+        return saveLibraryTrack(track, file).then(function () {
+          libraryTracks.push(track);
+          return { track: track };
+        }).catch(function () {
+          return { error: "sem espaço neste aparelho para salvar" };
+        });
+      });
+    });
+  }).catch(function () {
+    return { error: "não consegui ler esse arquivo" };
+  });
+}
+
+function finishImport(added, skipped, errors, cancelled) {
+  importState = null;
+  els["import-progress"].hidden = true;
+  els["import-bar-fill"].style.width = "100%";
+  var parts = [];
+  if (added.length) {
+    parts.push(added.length === 1
+      ? "“" + added[0].title + "” salva neste aparelho. Já dá para ouvir offline."
+      : added.length + " músicas salvas neste aparelho. Já dá para ouvir offline.");
+  }
+  if (skipped) {
+    parts.push(skipped === 1 ? "1 já estava na biblioteca e foi pulada."
+      : skipped + " já estavam na biblioteca e foram puladas.");
+  }
+  if (cancelled) { parts.push("Importação cancelada; o que já entrou ficou salvo."); }
+  errors.forEach(function (line) { parts.push("Não entrou: " + line + "."); });
+  if (!parts.length) { parts.push("Nenhuma música nova entrou."); }
+  var summary = parts.join("\n");
+  setLibraryStatus(summary);
+  announce(parts[0]);
+  updateStorageInfo();
+  if (added.length) {
+    var firstId = added[0].id;
+    rebuildTracks(firstId, state.index);
+    var idx = state.tracks.findIndex(function (t) { return t.id === firstId; });
+    if (idx !== -1) { selectTrack(idx, added.length === 1); }
+  } else {
+    renderLibrary();
+    updateLibraryCount();
+  }
+  return Promise.resolve();
+}
+
+/* ---------- Remover + desfazer ---------- */
+
+function showUndo(message, undoFn) {
+  clearTimeout(undoTimer);
+  pendingUndo = undoFn;
+  els["undo-text"].textContent = message;
+  els["undo-bar"].hidden = false;
+  undoTimer = setTimeout(hideUndo, 7000);
+}
+
+function hideUndo() {
+  pendingUndo = null;
+  els["undo-bar"].hidden = true;
+}
+
+function removeLibraryTrack(id) {
+  var track = libraryTracks.filter(function (t) { return t.id === id; })[0];
+  if (!track) { return; }
+  var wasCurrent = currentTrack() && currentTrack().id === id;
+  var wasPlaying = state.playing;
+  var fallback = state.index;
+  getAudioBlob(id).then(function (blob) {
+    if (wasCurrent) { pause(); }
+    libraryTracks = libraryTracks.filter(function (t) { return t.id !== id; });
+    state.favorites = state.favorites.filter(function (fav) { return fav !== id; });
+    saveFavorites();
+    if (audio.loadedFileId === id) { audio.loadedFileId = null; }
+    return deleteLibraryRecord(id).then(function () {
+      rebuildTracks(wasCurrent ? null : (currentTrack() && currentTrack().id), fallback);
+      if (wasCurrent && wasPlaying) { play(); }
+      updateStorageInfo();
+      announce("Removi “" + track.title + "” do aparelho.");
+      showUndo("“" + track.title + "” removida.", function () {
+        if (!blob) { return; }
+        var file = new File([blob], track.fileName || track.title, { type: blob.type });
+        saveLibraryTrack(track, file).then(function () {
+          libraryTracks.push(track);
+          libraryTracks.sort(function (a, b) { return (a.addedAt || 0) - (b.addedAt || 0); });
+          rebuildTracks(track.id, state.index);
+          announce("“" + track.title + "” voltou para a biblioteca.");
+          updateStorageInfo();
+        });
+      });
+    });
+  }).catch(function () {
+    announce("Não consegui remover “" + track.title + "” agora.");
+  });
+}
+
+function clearLibrary() {
+  if (!libraryTracks.length) {
+    announce("Sua biblioteca já está vazia.");
+    return;
+  }
+  var removed = libraryTracks.slice();
+  var wasCurrentUpload = currentTrack() && currentTrack().kind === "upload";
+  var fallback = state.index;
+  Promise.all(removed.map(function (t) {
+    return getAudioBlob(t.id).then(function (blob) { return { track: t, blob: blob }; });
+  })).then(function (saved) {
+    if (wasCurrentUpload) { pause(); }
+    var ids = removed.map(function (t) { return t.id; });
+    libraryTracks = [];
+    state.favorites = state.favorites.filter(function (fav) { return ids.indexOf(fav) === -1; });
+    saveFavorites();
+    audio.loadedFileId = null;
+    return Promise.all(ids.map(deleteLibraryRecord)).then(function () {
+      rebuildTracks(wasCurrentUpload ? null : (currentTrack() && currentTrack().id), fallback);
+      updateStorageInfo();
+      announce("Removi todas as suas músicas deste aparelho.");
+      showUndo("Todas as suas músicas foram removidas.", function () {
+        Promise.all(saved.map(function (item) {
+          if (!item.blob) { return null; }
+          var file = new File([item.blob], item.track.fileName || item.track.title,
+            { type: item.blob.type });
+          return saveLibraryTrack(item.track, file);
+        })).then(function () {
+          libraryTracks = removed.slice();
+          rebuildTracks(currentTrack() && currentTrack().id, state.index);
+          announce("Suas músicas voltaram para a biblioteca.");
+          updateStorageInfo();
+        });
+      });
+    });
+  }).catch(function () {
+    announce("Não consegui remover tudo agora.");
+  });
+}
+
+/* ---------- Downloads das licenciadas ---------- */
+
+function licensedUrl(track) {
+  return new URL(track.src, window.location.href).href;
+}
+
+function isDownloaded(track) {
+  return !!downloadedIds[track.id];
+}
+
+function isAvailableOffline(track) {
+  return track.kind !== "licensed" || isDownloaded(track);
+}
+
+function reconcileDownloads() {
+  if (!window.caches) { renderLibrary(); return Promise.resolve(); }
+  return caches.open(AUDIO_CACHE).then(function (cache) {
+    return Promise.all(LICENSED_TRACKS.map(function (track) {
+      return cache.match(licensedUrl(track)).then(function (resp) {
+        if (!resp) { return null; }
+        return resp.blob().then(function (blob) {
+          downloadedIds[track.id] = blob.size;
+          return idbTx(["downloads"], "readwrite", function (tx) {
+            tx.objectStore("downloads").put({ id: track.id, bytes: blob.size, at: Date.now() });
+          }).catch(function () { /* registro é só apoio */ });
+        });
+      });
+    }));
+  }).then(function () {
+    buildCoverflow();
+    layoutCoverflow(viewPos);
+    renderLibrary();
+    updateDownloadBtn();
+    updateStorageInfo();
+  }).catch(function () { renderLibrary(); });
+}
+
+function downloadLicensed(track) {
+  if (isDownloaded(track) || downloading[track.id]) { return Promise.resolve(); }
+  if (!navigator.onLine) {
+    announce("Sem internet agora. Conecte para baixar “" + track.title + "” e ouvir offline depois.");
+    return Promise.resolve();
+  }
+  if (!window.caches || !window.fetch) {
+    announce("Este navegador não guarda downloads offline.");
+    return Promise.resolve();
+  }
+  requestPersistentStorage();
+  var controller = window.AbortController ? new AbortController() : null;
+  downloading[track.id] = { pct: 0, controller: controller };
+  renderLibrary();
+  updateDownloadBtn();
+  announce("Baixando “" + track.title + "” para ouvir offline…");
+  return fetch(track.src, controller ? { signal: controller.signal } : undefined)
+    .then(function (response) {
+      if (!response.ok) { throw new Error("HTTP " + response.status); }
+      var total = Number(response.headers.get("content-length")) || 0;
+      if (!response.body || !response.body.getReader) {
+        return response.blob();
+      }
+      var reader = response.body.getReader();
+      var chunks = [];
+      var received = 0;
+      function pump() {
+        return reader.read().then(function (result) {
+          if (result.done) { return new Blob(chunks, { type: "audio/mpeg" }); }
+          chunks.push(result.value);
+          received += result.value.length;
+          if (total > 0 && downloading[track.id]) {
+            var pct = Math.min(99, Math.round((received / total) * 100));
+            if (pct !== downloading[track.id].pct) {
+              downloading[track.id].pct = pct;
+              renderLibrary();
+              updateDownloadBtn();
+            }
+          }
+          return pump();
+        });
+      }
+      return pump();
+    })
+    .then(function (blob) {
+      return caches.open(AUDIO_CACHE).then(function (cache) {
+        return cache.put(licensedUrl(track), new Response(blob, {
+          headers: { "Content-Type": "audio/mpeg", "Content-Length": String(blob.size) }
+        }));
+      }).then(function () {
+        downloadedIds[track.id] = blob.size;
+        return idbTx(["downloads"], "readwrite", function (tx) {
+          tx.objectStore("downloads").put({ id: track.id, bytes: blob.size, at: Date.now() });
+        }).catch(function () { /* registro é só apoio */ });
+      });
+    })
+    .then(function () {
+      delete downloading[track.id];
+      buildCoverflow();
+      layoutCoverflow(viewPos);
+      renderLibrary();
+      updateDownloadBtn();
+      updateStorageInfo();
+      announce("“" + track.title + "” baixada. Agora toca sem internet.");
+    })
+    .catch(function (err) {
+      var wasCancelled = downloading[track.id] && downloading[track.id].cancelled;
+      delete downloading[track.id];
+      renderLibrary();
+      updateDownloadBtn();
+      if (wasCancelled || (err && err.name === "AbortError")) {
+        announce("Download de “" + track.title + "” cancelado.");
+      } else {
+        announce("Não consegui baixar “" + track.title + "”. Confira a internet e tente de novo.");
+      }
+    });
+}
+
+function cancelDownload(track) {
+  var entry = downloading[track.id];
+  if (entry) {
+    entry.cancelled = true;
+    if (entry.controller) { entry.controller.abort(); }
+  }
+}
+
+function removeDownload(track) {
+  if (!window.caches) { return; }
+  caches.open(AUDIO_CACHE).then(function (cache) {
+    return cache.match(licensedUrl(track)).then(function (resp) {
+      return resp ? resp.blob() : null;
+    }).then(function (blob) {
+      return cache.delete(licensedUrl(track)).then(function () { return blob; });
+    });
+  }).then(function (blob) {
+    delete downloadedIds[track.id];
+    if (audio.loadedFileId === track.id) { audio.loadedFileId = null; }
+    idbTx(["downloads"], "readwrite", function (tx) {
+      tx.objectStore("downloads").delete(track.id);
+    }).catch(function () { /* registro é só apoio */ });
+    buildCoverflow();
+    layoutCoverflow(viewPos);
+    renderLibrary();
+    updateDownloadBtn();
+    updateStorageInfo();
+    announce("Download de “" + track.title + "” removido deste aparelho.");
+    if (blob) {
+      showUndo("Download de “" + track.title + "” removido.", function () {
+        caches.open(AUDIO_CACHE).then(function (cache) {
+          return cache.put(licensedUrl(track), new Response(blob, {
+            headers: { "Content-Type": "audio/mpeg", "Content-Length": String(blob.size) }
+          }));
+        }).then(function () {
+          downloadedIds[track.id] = blob.size;
+          buildCoverflow();
+          layoutCoverflow(viewPos);
+          renderLibrary();
+          updateDownloadBtn();
+          announce("“" + track.title + "” voltou a ficar salva offline.");
+        });
+      });
+    }
+  }).catch(function () {
+    announce("Não consegui remover o download agora.");
+  });
+}
+
+var downloadAllCancelled = false;
+function downloadAllLicensed() {
+  var pending = LICENSED_TRACKS.filter(function (t) { return !isDownloaded(t); });
+  if (!pending.length) {
+    announce("Todas as licenciadas já estão baixadas neste aparelho.");
+    return;
+  }
+  if (!navigator.onLine) {
+    announce("Sem internet agora. Conecte para baixar as licenciadas.");
+    return;
+  }
+  downloadAllCancelled = false;
+  announce("Baixando " + pending.length + " músicas licenciadas para offline…");
+  function step(index) {
+    if (downloadAllCancelled || index >= pending.length) {
+      renderLibrary();
+      return;
+    }
+    downloadLicensed(pending[index]).then(function () { step(index + 1); });
+  }
+  step(0);
+}
+
+/* ---------- Painel da biblioteca ---------- */
+
+function libraryRow(track, kind) {
+  var li = document.createElement("li");
+  li.className = "library-item" + (currentTrack() && currentTrack().id === track.id ? " is-current" : "");
+  li.dataset.trackId = track.id;
+  var thumb = document.createElement("span");
+  thumb.className = "library-thumb";
+  thumb.setAttribute("aria-hidden", "true");
+  fillCover(thumb, track);
+  li.appendChild(thumb);
+
+  var meta = document.createElement("span");
+  meta.className = "library-meta";
+  var strong = document.createElement("strong");
+  strong.textContent = track.title;
+  var span = document.createElement("span");
+  if (kind === "own") {
+    span.textContent = track.artist + " · " + formatTime(track.duration) + " · " + formatBytes(track.size);
+  } else if (isDownloaded(track)) {
+    span.textContent = track.artist + " · Baixada · offline · " + formatBytes(downloadedIds[track.id]);
+  } else if (downloading[track.id]) {
+    span.textContent = track.artist + " · Baixando " + downloading[track.id].pct + "%";
+  } else {
+    span.textContent = track.artist + " · " + formatTime(track.duration) +
+      (navigator.onLine ? "" : " · precisa de internet");
+  }
+  meta.appendChild(strong);
+  meta.appendChild(span);
+  li.appendChild(meta);
+
+  var playBtn = document.createElement("button");
+  playBtn.type = "button";
+  playBtn.className = "icon-btn";
+  playBtn.dataset.libAction = "play";
+  playBtn.dataset.trackId = track.id;
+  var isCurrentPlaying = currentTrack() && currentTrack().id === track.id && state.playing;
+  playBtn.setAttribute("aria-label", (isCurrentPlaying ? "Pausar " : "Tocar ") + track.title);
+  playBtn.innerHTML = isCurrentPlaying
+    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" fill="currentColor"/></svg>'
+    : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg>';
+  li.appendChild(playBtn);
+
+  if (kind === "own") {
+    var favBtn = document.createElement("button");
+    favBtn.type = "button";
+    favBtn.className = "icon-btn";
+    favBtn.dataset.libAction = "fav";
+    favBtn.dataset.trackId = track.id;
+    favBtn.setAttribute("aria-pressed", String(isFav(track.id)));
+    favBtn.setAttribute("aria-label", (isFav(track.id) ? "Tirar " : "Favoritar ") + track.title);
+    favBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+    li.appendChild(favBtn);
+
+    var removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "icon-btn";
+    removeBtn.dataset.libAction = "remove";
+    removeBtn.dataset.trackId = track.id;
+    removeBtn.setAttribute("aria-label", "Remover " + track.title + " do aparelho");
+    removeBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2m-7 0 1 13h8l1-13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    li.appendChild(removeBtn);
+  } else {
+    var dlBtn = document.createElement("button");
+    dlBtn.type = "button";
+    dlBtn.className = "download-btn";
+    dlBtn.dataset.trackId = track.id;
+    if (downloading[track.id]) {
+      dlBtn.dataset.libAction = "cancel-download";
+      dlBtn.textContent = "Cancelar " + downloading[track.id].pct + "%";
+      dlBtn.setAttribute("aria-label", "Cancelar download de " + track.title);
+    } else if (isDownloaded(track)) {
+      dlBtn.dataset.libAction = "remove-download";
+      dlBtn.textContent = "Baixada ✓";
+      dlBtn.setAttribute("aria-pressed", "true");
+      dlBtn.setAttribute("aria-label", track.title + " baixada para offline. Toque para remover o download");
+    } else {
+      dlBtn.dataset.libAction = "download";
+      dlBtn.textContent = "Baixar";
+      dlBtn.setAttribute("aria-pressed", "false");
+      dlBtn.setAttribute("aria-label", "Baixar " + track.title + " para ouvir offline");
+      if (!navigator.onLine) { dlBtn.disabled = true; }
+    }
+    li.appendChild(dlBtn);
+  }
+  return li;
+}
+
+function renderLibrary() {
+  var list = els["library-list"];
+  var downloads = els["download-list"];
+  if (!list || !downloads) { return; }
+  list.innerHTML = "";
+  libraryTracks.forEach(function (track) { list.appendChild(libraryRow(track, "own")); });
+  els["library-empty"].hidden = libraryTracks.length > 0;
+  downloads.innerHTML = "";
+  LICENSED_TRACKS.forEach(function (track) { downloads.appendChild(libraryRow(track, "licensed")); });
+  var clearBtn = els["btn-clear-library"];
+  clearBtn.hidden = libraryTracks.length === 0;
+}
+
+function updateStorageInfo() {
+  var ownBytes = libraryTracks.reduce(function (sum, t) { return sum + (t.size || 0); }, 0);
+  var dlBytes = Object.keys(downloadedIds).reduce(function (sum, id) {
+    return sum + (downloadedIds[id] || 0);
+  }, 0);
+  var total = ownBytes + dlBytes;
+  var base = libraryTracks.length + (libraryTracks.length === 1 ? " música sua" : " músicas suas") +
+    " · " + formatBytes(total) + " neste aparelho";
+  var info = els["storage-info"];
+  if (navigator.storage && navigator.storage.estimate) {
+    navigator.storage.estimate().then(function (est) {
+      var extra = est && est.quota ? " de " + formatBytes(est.quota) + " disponíveis para o site" : "";
+      info.textContent = "Espaço usado: " + base + extra + ".";
+    }).catch(function () { info.textContent = "Espaço usado: " + base + "."; });
+    if (navigator.storage.persisted) {
+      navigator.storage.persisted().then(function (persisted) {
+        els["storage-note"].hidden = !!persisted;
+      }).catch(function () { els["storage-note"].hidden = false; });
+    }
+  } else {
+    info.textContent = "Espaço usado: " + base + ".";
+  }
+}
+
+var libraryReturnFocus = null;
+function setLibraryPanel(open) {
+  var panel = els["library-panel"];
+  panel.hidden = !open;
+  els["btn-upload"].setAttribute("aria-expanded", String(open));
+  if (open) {
+    els["style-panel"].hidden = true;
+    document.getElementById("btn-style").setAttribute("aria-expanded", "false");
+    closeCardMenu(false);
+    renderLibrary();
+    updateStorageInfo();
+    libraryReturnFocus = document.activeElement;
+    els["library-title"].focus();
+  } else if (libraryReturnFocus && libraryReturnFocus.focus) {
+    libraryReturnFocus.focus();
+    libraryReturnFocus = null;
+  }
+}
+
+function updateDownloadBtn() {
+  var btn = els["btn-download"];
+  if (!btn) { return; }
+  var track = currentTrack();
+  if (!track || track.kind !== "licensed") {
+    btn.hidden = true;
+    return;
+  }
+  btn.hidden = false;
+  if (downloading[track.id]) {
+    btn.setAttribute("aria-pressed", "false");
+    btn.setAttribute("aria-label", "Baixando " + track.title + ": " + downloading[track.id].pct +
+      "%. Toque para cancelar");
+  } else if (isDownloaded(track)) {
+    btn.setAttribute("aria-pressed", "true");
+    btn.setAttribute("aria-label", track.title + " baixada para offline. Toque para remover o download");
+  } else {
+    btn.setAttribute("aria-pressed", "false");
+    btn.setAttribute("aria-label", "Baixar " + track.title + " para ouvir offline");
+  }
+}
+
+function updateOfflineUI() {
+  var offline = !navigator.onLine;
+  document.body.classList.toggle("is-offline", offline);
+  els["offline-badge"].hidden = !offline;
+  renderLibrary();
+  updateDownloadBtn();
+}
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) { return; }
+  var secure = window.location.protocol === "https:" ||
+    window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
+  if (!secure) { return; }
+  var hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("sw.js").then(function () {
+    navigator.serviceWorker.addEventListener("controllerchange", function () {
+      if (hadController) {
+        announce("Nova versão do Aurora pronta. Suas músicas salvas continuam aqui.");
+      }
+      hadController = true;
+    });
+  }).catch(function () { /* sem SW, a biblioteca no aparelho continua valendo */ });
 }
 
 /* ---------- Preferências (validadas) ---------- */
@@ -1824,6 +2845,10 @@ function bindEvents() {
     }
   });
   audio.fileEl.addEventListener("loadedmetadata", function () {
+    if (audio.pendingSeek && audio.pendingSeek.id === audio.loadedFileId) {
+      try { audio.fileEl.currentTime = audio.pendingSeek.time; } catch (e) { /* segue */ }
+      audio.pendingSeek = null;
+    }
     updateProgress();
     var track = currentTrack();
     if (isFileTrack(track) && audio.loadedFileId === track.id) {
@@ -1859,7 +2884,10 @@ function bindEvents() {
   function setPanel(open) {
     panel.hidden = !open;
     styleBtn.setAttribute("aria-expanded", String(open));
-    if (open) { closeCardMenu(false); }
+    if (open) {
+      closeCardMenu(false);
+      if (!els["library-panel"].hidden) { setLibraryPanel(false); }
+    }
   }
   styleBtn.addEventListener("click", function () { setPanel(panel.hidden); });
   document.getElementById("btn-close-panel").addEventListener("click", function () { setPanel(false); });
@@ -1898,11 +2926,110 @@ function bindEvents() {
   });
 
   document.getElementById("btn-upload").addEventListener("click", function () {
+    setLibraryPanel(els["library-panel"].hidden);
+  });
+  document.getElementById("btn-close-library").addEventListener("click", function () {
+    setLibraryPanel(false);
+  });
+  document.getElementById("btn-add-music").addEventListener("click", function () {
     els["file-input"].click();
   });
   els["file-input"].addEventListener("change", function () {
-    addUpload(els["file-input"].files[0]);
+    var chosen = Array.prototype.slice.call(els["file-input"].files || []);
     els["file-input"].value = "";
+    addFiles(chosen);
+  });
+  document.getElementById("btn-cancel-import").addEventListener("click", function () {
+    if (importState) { importState.cancelled = true; }
+  });
+  document.getElementById("btn-download-all").addEventListener("click", downloadAllLicensed);
+  els["btn-download"].addEventListener("click", function () {
+    var track = currentTrack();
+    if (!track || track.kind !== "licensed") { return; }
+    if (downloading[track.id]) { cancelDownload(track); }
+    else if (isDownloaded(track)) { removeDownload(track); }
+    else { downloadLicensed(track); }
+  });
+  document.getElementById("btn-undo").addEventListener("click", function () {
+    var fn = pendingUndo;
+    hideUndo();
+    if (fn) { fn(); }
+  });
+  els["btn-clear-library"].addEventListener("click", function () {
+    var btn = els["btn-clear-library"];
+    if (!btn.classList.contains("is-confirm")) {
+      btn.classList.add("is-confirm");
+      btn.textContent = "Confirmar: remover todas as minhas músicas";
+      clearTimeout(clearConfirmTimer);
+      clearConfirmTimer = setTimeout(function () {
+        btn.classList.remove("is-confirm");
+        btn.textContent = "Remover todas as minhas músicas";
+      }, 5000);
+      return;
+    }
+    clearTimeout(clearConfirmTimer);
+    btn.classList.remove("is-confirm");
+    btn.textContent = "Remover todas as minhas músicas";
+    clearLibrary();
+  });
+  function libraryClick(event) {
+    var btn = event.target.closest("[data-lib-action]");
+    if (!btn) { return; }
+    var id = btn.dataset.trackId;
+    var index = state.tracks.findIndex(function (t) { return t.id === id; });
+    var track = state.tracks[index];
+    if (!track) { return; }
+    var action = btn.dataset.libAction;
+    if (action === "play") {
+      if (index === state.index) { togglePlay(); } else { selectTrack(index, true); }
+      renderLibrary();
+    } else if (action === "fav") {
+      toggleFavorite(index, false);
+      renderLibrary();
+    } else if (action === "remove") {
+      removeLibraryTrack(id);
+    } else if (action === "download") {
+      downloadLicensed(track);
+    } else if (action === "cancel-download") {
+      downloadAllCancelled = true;
+      cancelDownload(track);
+    } else if (action === "remove-download") {
+      removeDownload(track);
+    }
+  }
+  els["library-list"].addEventListener("click", libraryClick);
+  els["download-list"].addEventListener("click", libraryClick);
+
+  /* arrastar-e-soltar (desktop): soltar arquivos em qualquer lugar */
+  var dragDepth = 0;
+  window.addEventListener("dragenter", function (event) {
+    if (event.dataTransfer && Array.prototype.indexOf.call(event.dataTransfer.types, "Files") !== -1) {
+      dragDepth += 1;
+      els["drop-overlay"].hidden = false;
+    }
+  });
+  window.addEventListener("dragover", function (event) { event.preventDefault(); });
+  window.addEventListener("dragleave", function () {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) { els["drop-overlay"].hidden = true; }
+  });
+  window.addEventListener("drop", function (event) {
+    event.preventDefault();
+    dragDepth = 0;
+    els["drop-overlay"].hidden = true;
+    if (event.dataTransfer && event.dataTransfer.files.length) {
+      setLibraryPanel(true);
+      addFiles(event.dataTransfer.files);
+    }
+  });
+
+  window.addEventListener("online", function () {
+    updateOfflineUI();
+    announce("Internet de volta.");
+  });
+  window.addEventListener("offline", function () {
+    updateOfflineUI();
+    announce("Sem internet. Tocando o que está salvo neste aparelho.");
   });
 
   document.getElementById("btn-fullscreen").addEventListener("click", toggleFullscreen);
@@ -1939,6 +3066,8 @@ function bindEvents() {
       if (els["card-menu"].hidden) {
         if (event.shiftKey) { seekTo(position() - 10); } else { stepTrack(-1, state.playing); }
       }
+    } else if (key === "b") {
+      setLibraryPanel(els["library-panel"].hidden);
     } else if (key === "f" && event.shiftKey) {
       setFavOnly(!state.favOnly);
     } else if (key === "f") {
@@ -1958,6 +3087,8 @@ function bindEvents() {
     } else if (event.key === "Escape") {
       if (!els["card-menu"].hidden) {
         closeCardMenu(true);
+      } else if (!els["library-panel"].hidden) {
+        setLibraryPanel(false);
       } else if (state.flipped) {
         setFlipped(false);
       } else {
@@ -1997,6 +3128,11 @@ try {
 
 renderTrack();
 layoutCoverflow(viewPos);
+updateOfflineUI();
+renderLibrary();
+updateLibraryCount();
+loadLibrary().then(reconcileDownloads);
+registerServiceWorker();
 updateClock();
 setInterval(updateClock, 20000);
 requestAnimationFrame(tick);
