@@ -1,7 +1,7 @@
 {
   "name": "aurora-player",
   "private": true,
-  "version": "3.1.1",
+  "version": "3.2.0",
   "description": "Aurora Player - kit de qualidade gratuito (dev only)",
   "scripts": {
     "quality": "npm run lint && npm run css && npm run html",
@@ -16,7 +16,9 @@
     "a11y": "playwright test -c playwright.quality.config.mjs",
     "lighthouse": "lhci autorun",
     "security": "semgrep --config .semgrep.yml --metrics=off .",
-    "quality:full": "npm run quality && npm run security && npm run a11y"
+    "quality:full": "npm run quality && npm run test:unit && npm run test:guard && npm run security && npm run a11y",
+    "test:unit": "node --test \"quality-tests/unit/*.mjs\"",
+    "test:guard": "node quality-tests/check-sem-letra-copyright.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

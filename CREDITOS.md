@@ -68,3 +68,14 @@ Se você é titular de alguma faixa aqui e quer a remoção ou correção de
 crédito, abra uma issue no repositório
 https://github.com/VferreiraS/player-musica/issues — a faixa é retirada
 e o crédito corrigido o quanto antes.
+
+## Letras karaokê (LRCLIB)
+
+Quando o usuário autoriza, a letra sincronizada das músicas do próprio
+aparelho é buscada no serviço público LRCLIB (https://lrclib.net),
+enviando só título, artista e duração. A letra é exibida na tela do
+próprio usuário com o crédito “Letra via LRCLIB”, fica salva apenas no
+aparelho dele e **não** faz parte deste repositório nem do site. Os
+direitos sobre cada letra são dos respectivos compositores/editoras.
+Demos “Aurora Sessions” têm letra original do projeto; as faixas de
+Kevin MacLeod acima são instrumentais e não têm letra buscada.

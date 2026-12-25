@@ -3,6 +3,7 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testDir: "./quality-tests",
   testIgnore: "**/server.mjs",
+  testMatch: "**/*.spec.mjs",
   timeout: 30000,
   workers: 2,
   use: {

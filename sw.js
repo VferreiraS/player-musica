@@ -7,7 +7,7 @@
    Músicas do aparelho vivem no IndexedDB, fora daqui.
    Allowlist fechada: só GET, mesma origem, dentro do escopo. */
 
-var APP_VERSION = "3.1.1";
+var APP_VERSION = "3.2.0";
 var SHELL_CACHE = "aurora-shell-" + APP_VERSION;
 var AUDIO_CACHE = "aurora-audio-v1";
 var SHELL_FILES = [
@@ -15,6 +15,7 @@ var SHELL_FILES = [
   "./index.html",
   "./style.css",
   "./app.js",
+  "./lyrics.js",
   "./icon.svg",
   "./icon-192.png",
   "./icon-512.png",

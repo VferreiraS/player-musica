@@ -260,3 +260,71 @@ regra do General, registrado aqui para revisão quando voltar. Custo zero.
   advogado antes de qualquer cobrança/produto para terceiros (hoje é grátis).
 - Publicado ≠ testado no iPhone do General: conferir painel de estilo e link
   do verso no aparelho real.
+
+## v3.2.0 (25/12/2026) — legenda karaokê (LRCLIB com opt-in)
+
+Claude Code tentado de novo nesta missão: plano encerrado/pagamento
+pendente (desde 22/12). Equipe de montagem fez na hora pela regra do
+General e registra aqui para o Claude Code revisar quando voltar.
+Especificações das 5 frentes em `frentes-legendas/` (fora do repo).
+
+### O que entrou
+
+- **Fonte única LRCLIB** (`lrclib.net`, sem chave, custo zero), só para
+  faixas do aparelho (`upload`), sob demanda e com **opt-in na primeira
+  busca**: o aviso explica que título, artista e duração vão ao LRCLIB e
+  o arquivo nunca sai do aparelho. Desligado/sem permissão = zero rede.
+  Demos (letra original local) e Kevin MacLeod (instrumentais) nunca
+  buscam fora; licenciada mostra “♪ instrumental ♪” honesto.
+- **Busca**: `/api/get` (duração ±2 s), retry com título limpo
+  (feat./official/remaster/single fora; “(Ao vivo)” mantido), depois
+  `/api/search` pontuado localmente (aceita ≥90 com margem ≥10; duração
+  divergente >10 s rejeita). Sequencial, 1 em voo, timeout 8 s,
+  AbortController ao trocar de faixa/desligar, header `X-User-Agent`,
+  `credentials: omit`, sem retry em loop (429/500 viram erro com botão).
+- **Karaokê na própria letra cinética** (`lyrics.js` puro + `app.js`):
+  linha atual gigante, palavra por palavra (Enhanced LRC exato quando
+  houver; senão interpolação por comprimento rotulada “palavra
+  estimada”), anterior/próxima discretas, pausa instrumental, linha
+  longa encolhe sem truncar, sublinhado de progresso na palavra.
+  Botão **CC 44 px** no dock (`aria-pressed`), tecla **C**, toggle no
+  painel de estilo, preferência salva; desligado não busca e a capa
+  recentraliza. Estados: buscando, plain (“Sincronia aproximada”), sem
+  letra, instrumental, offline com/sem cache, erro com “Tentar de
+  novo”, consentimento. Crédito “Letra via LRCLIB” na tela.
+- **Cache só no aparelho**: IndexedDB v1→v2 aditivo, store `lyrics`
+  (linhas parseadas e validadas, nunca resposta crua), positivo 90 dias,
+  “não achei” 7 dias, apaga junto da faixa/biblioteca, botão “Apagar
+  letras salvas” (sem rebuscar na hora). Nada no Cache Storage/repo.
+- **Segurança/privacidade**: CSP libera só `https://lrclib.net` em
+  `connect-src` (404.html sem CSP própria, conferido); render só com
+  `textContent`; parser com tetos (200 KB, 500 linhas, 500 chars/linha),
+  sem caracteres de controle/bidi; texto de privacidade do app e do
+  README atualizado (a promessa “nada sai” agora nomeia a exceção com
+  permissão); CREDITOS.md ganhou a seção LRCLIB. **Nenhuma letra
+  comercial no repo** — mocks inventados e marcados, guarda automática.
+- **Versão**: 3.2.0 em `package.json` + `APP_VERSION` do `sw.js`
+  (`lyrics.js` no shell; `aurora-audio-v1` intocado).
+- **Testes**: unitário do parser (`node:test`, 21 casos), guarda
+  anti-copyright, E2E mockado sem rede real (12 testes: opt-in,
+  sincronização/seek, estimada, plain, instrumental/sem letra/duração
+  errada, erro+retry, XSS como texto, demo/licenciada zero rede, cache
+  + apagar, offline com cache, CC/C/persistência, resposta atrasada
+  descartada, CSP + axe). Scripts `test:unit`/`test:guard` novos;
+  `quality:full` inclui os dois. Bônus: badge de contagem dos botões
+  +/favoritas ganhou label-in-name (axe serious que o E2E novo expôs).
+
+### Pendências honestas da v3.2.0
+
+- Publicado ≠ testado no iPhone/Android do General: conferir busca real
+  com uma música dele, consentimento, CC e letra salva offline no
+  aparelho. Acerto real de título/artista/duração no LRCLIB é
+  conferência manual (a suíte prova o nosso lado com mock).
+- Letra exibida é obra dos compositores/editoras; o desenho (sob
+  demanda, cache privado, opt-in, crédito, nada hospedado) reduz
+  exposição, mas não é parecer jurídico. Se um dia cobrar/anunciar,
+  trocar para fonte licenciada (Musixmatch/LyricFind) antes.
+- Sem importar `.lrc` do usuário nesta versão (complemento futuro);
+  artista desconhecido (“Do meu aparelho”) não busca para não trazer
+  letra errada; palavra exata só quando a fonte traz Enhanced LRC
+  (o `lyricsfile` do LRCLIB não é parseado nesta fase).

@@ -1,10 +1,12 @@
 "use strict";
 
-/* Aurora Player v3 — código próprio, sem dependências.
+/* Aurora Player v3.2 — código próprio, sem dependências.
    Faixas demo: capas SVG geradas aqui e áudio ambiente gerado via WebAudio.
    Faixas licenciadas: MP3 de Kevin MacLeod (CC BY 4.0), créditos no verso do
    card e no CREDITOS.md. Músicas do usuário: salvas no IndexedDB deste
-   aparelho para ouvir offline; nada é enviado para servidor nenhum. */
+   aparelho para ouvir offline; o arquivo nunca sai daqui. Letra karaokê:
+   só com permissão do usuário, título/artista/duração vão ao LRCLIB e a
+   letra encontrada fica salva só neste aparelho (ver lyrics.js). */
 
 var CANONICAL_URL = "https://vferreiras.github.io/player-musica/";
 var HEART_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
@@ -317,12 +319,9 @@ var LICENSED_TRACKS = [
   })
 ];
 
-var UPLOAD_LYRICS = [
-  "Tocando a sua música", "direto do seu aparelho",
-  "nada sai daqui", "é só você e o som",
-  "aumenta o volume", "e deixa a letra gigante",
-  "o Aurora Player", "toca do seu jeito"
-];
+/* Sem letra buscada, upload não finge letra: mostra estado honesto
+   (consentimento, buscando, sem letra, offline ou erro). */
+var UPLOAD_LYRICS = [];
 
 var state = {
   tracks: DEMO_TRACKS.concat(LICENSED_TRACKS),
@@ -335,6 +334,8 @@ var state = {
   layout: "standard",
   others: "show",
   backdrop: true,
+  captions: true,
+  lyricsConsent: null,
   volume: 0.8,
   lyricLine: -1,
   favorites: [],
@@ -352,6 +353,9 @@ var els = {};
  "dock-artist", "seek", "volume", "time-current", "time-total", "btn-play", "btn-fav", "btn-flip",
  "btn-card-menu", "btn-fav-filter", "fav-count", "card-menu", "toast", "gesture-hint", "file-audio",
  "file-input", "live-status", "card-info", "clock-date", "clock-time", "backdrop-toggle",
+ "lyrics", "lyric-status", "lyric-source", "btn-lyric-action", "lyric-consent",
+ "btn-lyric-consent-yes", "btn-lyric-consent-no", "btn-captions", "captions-toggle",
+ "lyrics-online-toggle", "btn-clear-lyrics",
  "library-panel", "library-title", "library-list", "download-list", "library-empty",
  "library-status", "library-count", "storage-info", "storage-note", "btn-clear-library",
  "import-progress", "import-bar-fill", "offline-badge", "btn-download", "btn-upload", "undo-bar",
@@ -688,6 +692,7 @@ function seekTo(seconds) {
   }
   state.lyricLine = -1;
   updateProgress();
+  updateLyrics(target);
 }
 
 function selectTrack(index, autoplay) {
@@ -1015,38 +1020,581 @@ function renderTrack() {
   refreshFavUI();
   updateDownloadBtn();
   if (!els["library-panel"].hidden) { renderLibrary(); }
+  ensureLyrics(track);
   updateLyrics(position());
   updateProgress();
 }
 
-function lyricsOf(track) {
-  return track.kind === "upload" ? UPLOAD_LYRICS : track.lyrics;
+/* ---------- Legenda karaokê (v3.2) ----------
+   A legenda é a própria letra cinética: linha atual gigante, palavra por
+   palavra (tempo real quando a fonte traz; senão estimativa rotulada),
+   anterior/próxima discretas. Demos usam a letra original local;
+   licenciadas Kevin MacLeod são instrumentais e nunca buscam fora;
+   uploads só buscam no LRCLIB com permissão (opt-in), enviando só
+   título/artista/duração. Letra encontrada vive só no IndexedDB deste
+   aparelho e é renderizada sempre com textContent. */
+
+var LYRIC_TEXT = {
+  toggleOn: "Legenda karaokê ligada.",
+  toggleOff: "Legenda karaokê desligada.",
+  labelOn: "Desligar legenda karaokê",
+  labelOff: "Ligar legenda karaokê",
+  firstLoaded: "Letra sincronizada carregada. Desligue no botão CC do player, se quiser.",
+  loading: "Buscando letra…",
+  empty: "Não encontrei a letra desta música.",
+  emptySub: "Você pode continuar ouvindo — se ela aparecer um dia, eu mostro aqui.",
+  instrumental: "Instrumental — sem letra para cantar",
+  offlineCached: "Letra salva neste aparelho",
+  offlineEmpty: "Sem internet e sem letra salva para esta música.",
+  offlineEmptySub: "Quando a internet voltar, eu busco de novo.",
+  error: "Não consegui buscar a letra agora.",
+  retry: "Tentar de novo",
+  search: "Buscar letra",
+  plain: "Sincronia aproximada",
+  estimatedWord: "Sincronia por linha · palavra estimada",
+  exactWord: "Sincronia palavra por palavra",
+  demoSource: "Letra original do Aurora · sincronia aproximada",
+  consentTitle: "Quer a letra sincronizada desta música?",
+  consentSub: "É só autorizar uma vez — o arquivo continua neste aparelho.",
+  unknownArtist: "Não sei o artista desta música, então não busco a letra para não trazer a errada.",
+  unknownArtistSub: "Se o arquivo tiver título e artista, eu encontro aqui.",
+  source: "Letra via LRCLIB"
+};
+
+var lyricView = {
+  trackId: null, state: "ready", lines: [], plainLines: [],
+  status: "", source: "", action: null, consentOpen: false,
+  lineKey: "", generation: 0, abort: null, suppressedTrackId: null
+};
+
+function setLyricState(stateName, status, source, action) {
+  lyricView.state = stateName;
+  lyricView.status = status || "";
+  lyricView.source = source || "";
+  lyricView.action = action || null;
+  lyricView.lineKey = "";
+  var box = els.lyrics;
+  if (box) {
+    box.dataset.state = stateName;
+    box.dataset.lyricsState = stateName;
+    box.classList.remove("is-gap");
+  }
+  if (els["lyric-status"]) { els["lyric-status"].textContent = lyricView.status; }
+  if (els["lyric-source"]) {
+    els["lyric-source"].textContent = lyricView.source;
+    els["lyric-source"].title = lyricView.source;
+  }
+  var btn = els["btn-lyric-action"];
+  if (btn) {
+    btn.hidden = !action;
+    btn.textContent = action === "retry" ? LYRIC_TEXT.retry : LYRIC_TEXT.search;
+  }
+  if (els["lyric-consent"]) {
+    els["lyric-consent"].hidden = !(stateName === "consent" && lyricView.consentOpen);
+  }
+}
+
+function proportionalLines(texts, total) {
+  var count = texts.length || 1;
+  var span = (total > 0 ? total : 60) / count;
+  return texts.map(function (text, i) {
+    return { t: i * span, text: text, words: null };
+  });
+}
+
+function abortLyricFetch() {
+  lyricView.generation += 1;
+  if (lyricView.abort) {
+    try { lyricView.abort.abort(); } catch (e) { /* já cancelada */ }
+    lyricView.abort = null;
+  }
+}
+
+/* Ponto de entrada a cada troca de faixa / religar a legenda. */
+function ensureLyrics(track, force) {
+  if (!track) { return; }
+  if (!state.captions) {
+    abortLyricFetch();
+    lyricView.trackId = track.id;
+    setLyricState("off", "", "", null);
+    return;
+  }
+  if (!force && lyricView.trackId === track.id &&
+      ["ready", "plain", "loading", "instrumental", "offline-cached",
+       "empty", "error", "offline-empty", "consent"].indexOf(lyricView.state) !== -1) {
+    return;
+  }
+  abortLyricFetch();
+  lyricView.trackId = track.id;
+  lyricView.lines = [];
+  lyricView.plainLines = [];
+  lyricView.consentOpen = false;
+  lyricView.message = null;
+  lyricView.messageSub = null;
+  state.lyricLine = -1;
+
+  if (track.kind === "demo") {
+    lyricView.lines = proportionalLines(track.lyrics, track.duration);
+    setLyricState("ready", "", LYRIC_TEXT.demoSource, null);
+    return;
+  }
+  if (track.kind === "licensed") {
+    setLyricState("instrumental", LYRIC_TEXT.instrumental, "", null);
+    return;
+  }
+  /* upload: cache local primeiro (zero rede se já buscou um dia) */
+  setLyricState("loading", LYRIC_TEXT.loading, "", null);
+  var generation = lyricView.generation;
+  readLyricCache(track.id).then(function (cached) {
+    if (generation !== lyricView.generation || lyricView.trackId !== track.id) { return; }
+    if (cached && !force) { applyCachedLyrics(track, cached); return; }
+    if (cached && force && cached.status !== "not-found") {
+      applyCachedLyrics(track, cached);
+      return;
+    }
+    decideUploadLyrics(track, force);
+  }).catch(function () {
+    if (generation !== lyricView.generation || lyricView.trackId !== track.id) { return; }
+    decideUploadLyrics(track, force);
+  });
+}
+
+function decideUploadLyrics(track, force) {
+  if (!state.captions || lyricView.trackId !== track.id) { return; }
+  var title = AuroraLyrics.cleanLyricText(track.title, 120);
+  var artist = AuroraLyrics.cleanLyricText(track.artist, 120);
+  if (!title || !artist || artist === "Do meu aparelho") {
+    setLyricState("empty", "", "", null);
+    lyricView.message = LYRIC_TEXT.unknownArtist;
+    lyricView.messageSub = LYRIC_TEXT.unknownArtistSub;
+    updateLyrics(position());
+    return;
+  }
+  lyricView.message = null;
+  lyricView.messageSub = null;
+  if (lyricView.suppressedTrackId === track.id && !force) {
+    setLyricState("empty", "", "", "search");
+    updateLyrics(position());
+    return;
+  }
+  if (state.lyricsConsent !== true) {
+    lyricView.consentOpen = true;
+    setLyricState("consent", "", "", null);
+    updateLyrics(position());
+    return;
+  }
+  if (!navigator.onLine) {
+    setLyricState("offline-empty", "", "", "retry");
+    updateLyrics(position());
+    return;
+  }
+  fetchLyrics(track, force);
+}
+
+function applyCachedLyrics(track, cached) {
+  var age = Date.now() - (cached.fetchedAt || 0);
+  var ttl = cached.status === "not-found" ? 7 * 24 * 3600 * 1000 : 90 * 24 * 3600 * 1000;
+  if (!(age >= 0 && age < ttl)) {
+    decideUploadLyrics(track, false);
+    return;
+  }
+  if (cached.status === "synced" && cached.lines && cached.lines.length) {
+    lyricView.lines = cached.lines;
+    var exact = cached.lines.some(function (l) { return l.words && l.words.length; });
+    if (!navigator.onLine) {
+      setLyricState("offline-cached", LYRIC_TEXT.offlineCached, LYRIC_TEXT.source, null);
+    } else {
+      setLyricState("ready", exact ? LYRIC_TEXT.exactWord : LYRIC_TEXT.estimatedWord,
+        LYRIC_TEXT.source, null);
+    }
+  } else if (cached.status === "plain" && cached.plainLines && cached.plainLines.length) {
+    lyricView.plainLines = cached.plainLines;
+    lyricView.lines = proportionalLines(cached.plainLines, track.duration);
+    setLyricState(navigator.onLine ? "plain" : "offline-cached",
+      navigator.onLine ? LYRIC_TEXT.plain : LYRIC_TEXT.offlineCached, LYRIC_TEXT.source, null);
+  } else if (cached.status === "instrumental") {
+    setLyricState("instrumental", LYRIC_TEXT.instrumental, LYRIC_TEXT.source, null);
+  } else {
+    setLyricState("empty", "", "", "search");
+  }
+  updateLyrics(position());
+}
+
+/* ----- LRCLIB: única fonte, sem chave, requisições sequenciais ----- */
+
+function lrclibUrl(path, params) {
+  var query = Object.keys(params).map(function (key) {
+    return encodeURIComponent(key) + "=" + encodeURIComponent(params[key]);
+  }).join("&");
+  return "https://lrclib.net" + path + "?" + query;
+}
+
+function lrclibFetch(url, signal) {
+  return fetch(url, {
+    method: "GET",
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+    cache: "no-store",
+    signal: signal,
+    headers: { "X-User-Agent": "AuroraPlayer/3.2.0 (https://vferreiras.github.io/player-musica/)" }
+  }).then(function (response) {
+    if (response.status === 404) { return { notFound: true }; }
+    if (!response.ok) {
+      var err = new Error("lrclib " + response.status);
+      err.status = response.status;
+      throw err;
+    }
+    var type = response.headers.get("content-type") || "";
+    if (type.indexOf("json") === -1) { throw new Error("resposta inesperada"); }
+    return response.text().then(function (text) {
+      if (text.length > 262144) { throw new Error("resposta grande demais"); }
+      return JSON.parse(text);
+    });
+  });
+}
+
+function recordToCache(track, record) {
+  if (!record || typeof record !== "object") { return null; }
+  var recDuration = Number(record.duration);
+  if (isFinite(recDuration) && track.duration > 0 &&
+      Math.abs(recDuration - track.duration) > 10) {
+    return null; /* provável versão errada: letra errada é pior que nenhuma */
+  }
+  var base = {
+    trackId: track.id,
+    lrclibId: typeof record.id === "number" ? record.id : null,
+    matchedTitle: AuroraLyrics.cleanLyricText(record.trackName, 120),
+    matchedArtist: AuroraLyrics.cleanLyricText(record.artistName, 120),
+    matchedDuration: isFinite(recDuration) ? recDuration : null,
+    fetchedAt: Date.now(),
+    source: "lrclib"
+  };
+  if (record.instrumental === true) {
+    base.status = "instrumental";
+    return base;
+  }
+  if (typeof record.syncedLyrics === "string" && record.syncedLyrics.trim() &&
+      record.syncedLyrics.length <= AuroraLyrics.MAX_INPUT) {
+    var parsed = AuroraLyrics.parseLrc(record.syncedLyrics);
+    var last = parsed.lines.length ? parsed.lines[parsed.lines.length - 1].t : 0;
+    var sung = parsed.lines.filter(function (l) { return l.text; }).length;
+    if (sung >= 1 && (!track.duration || last <= track.duration + 5)) {
+      base.status = "synced";
+      base.lines = parsed.lines;
+      return base;
+    }
+  }
+  if (typeof record.plainLyrics === "string" && record.plainLyrics.trim() &&
+      record.plainLyrics.length <= AuroraLyrics.MAX_INPUT) {
+    var plain = AuroraLyrics.parsePlain(record.plainLyrics);
+    if (plain.length) {
+      base.status = "plain";
+      base.plainLines = plain;
+      return base;
+    }
+  }
+  return null;
+}
+
+function fetchLyrics(track, force) {
+  var generation = ++lyricView.generation;
+  var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  lyricView.abort = controller;
+  var timeout = setTimeout(function () {
+    if (controller) { try { controller.abort(); } catch (e) { /* segue */ } }
+  }, 8000);
+  setLyricState("loading", LYRIC_TEXT.loading, "", null);
+  updateLyrics(position());
+
+  var title = AuroraLyrics.cleanLyricText(track.title, 120);
+  var artist = AuroraLyrics.cleanLyricText(track.artist, 120);
+  var durationSec = Math.round(track.duration || 0);
+  var signal = controller ? controller.signal : undefined;
+  var wanted = { title: title, artist: artist, duration: durationSec };
+
+  function alive() {
+    return generation === lyricView.generation && lyricView.trackId === track.id &&
+      state.captions;
+  }
+  function getBySignature(t, a) {
+    var params = { track_name: t, artist_name: a };
+    if (durationSec >= 1 && durationSec <= 3600) { params.duration = String(durationSec); }
+    return lrclibFetch(lrclibUrl("/api/get", params), signal);
+  }
+  function finish(record) {
+    clearTimeout(timeout);
+    if (!alive()) { return; }
+    var cached = record ? recordToCache(track, record) : null;
+    if (!cached) {
+      cached = {
+        trackId: track.id, lrclibId: null, status: "not-found",
+        matchedTitle: title, matchedArtist: artist,
+        matchedDuration: durationSec || null, fetchedAt: Date.now(), source: "lrclib"
+      };
+    }
+    writeLyricCache(cached).catch(function () { /* cache é bônus, não trava */ });
+    applyCachedLyrics(track, cached);
+    if ((cached.status === "synced" || cached.status === "plain")) {
+      try {
+        if (!localStorage.getItem("aurora-lyric-hint-seen")) {
+          localStorage.setItem("aurora-lyric-hint-seen", "1");
+          announce(LYRIC_TEXT.firstLoaded);
+        }
+      } catch (e) { /* sem armazenamento, segue */ }
+    }
+  }
+  function fail() {
+    clearTimeout(timeout);
+    if (!alive()) { return; }
+    if (!navigator.onLine) {
+      setLyricState("offline-empty", "", "", "retry");
+    } else {
+      setLyricState("error", "", "", "retry");
+    }
+    updateLyrics(position());
+  }
+
+  getBySignature(title, artist).then(function (record) {
+    if (!alive()) { return null; }
+    if (record && !record.notFound) { finish(record); return null; }
+    var cleaned = AuroraLyrics.cleanTitleForSearch(title);
+    var step = cleaned && cleaned !== title
+      ? getBySignature(cleaned, artist)
+      : Promise.resolve({ notFound: true });
+    return step.then(function (second) {
+      if (!alive()) { return null; }
+      if (second && !second.notFound) { finish(second); return null; }
+      return lrclibFetch(lrclibUrl("/api/search", {
+        track_name: cleaned || title, artist_name: artist
+      }), signal).then(function (list) {
+        if (!alive()) { return; }
+        if (!Array.isArray(list)) { finish(null); return; }
+        var scored = list.slice(0, 20).map(function (candidate) {
+          return { candidate: candidate, score: AuroraLyrics.scoreCandidate(candidate, wanted) };
+        }).filter(function (item) { return item.score >= 90; })
+          .sort(function (a, b) { return b.score - a.score; });
+        if (scored.length && (scored.length === 1 || scored[0].score - scored[1].score >= 10)) {
+          finish(scored[0].candidate);
+        } else {
+          finish(null);
+        }
+      });
+    });
+  }).catch(function (err) {
+    if (err && err.name === "AbortError" && !alive()) { clearTimeout(timeout); return; }
+    fail();
+  });
+}
+
+/* ----- Cache local (IndexedDB, store lyrics) ----- */
+
+function sanitizeCachedLines(lines) {
+  if (!Array.isArray(lines)) { return []; }
+  return lines.slice(0, AuroraLyrics.MAX_LINES).map(function (line) {
+    if (!line || typeof line.t !== "number" || !isFinite(line.t) || line.t < 0) { return null; }
+    var words = null;
+    if (Array.isArray(line.words) && line.words.length) {
+      words = line.words.slice(0, 80).map(function (w) {
+        if (!w || typeof w.t !== "number" || !isFinite(w.t)) { return null; }
+        return { t: Math.max(line.t, w.t), text: AuroraLyrics.cleanLyricText(w.text, 80) };
+      }).filter(function (w) { return w && w.text; });
+      if (!words.length) { words = null; }
+    }
+    return {
+      t: line.t,
+      text: AuroraLyrics.cleanLyricText(line.text, 500),
+      words: words
+    };
+  }).filter(Boolean).sort(function (a, b) { return a.t - b.t; });
+}
+
+function readLyricCache(trackId) {
+  return idbOpen().then(function (db) {
+    if (!db.objectStoreNames.contains("lyrics")) { return null; }
+    return idbRequest(db.transaction("lyrics", "readonly").objectStore("lyrics").get(trackId));
+  }).then(function (record) {
+    if (!record || typeof record !== "object") { return null; }
+    if (["synced", "plain", "instrumental", "not-found"].indexOf(record.status) === -1) {
+      return null;
+    }
+    record.lines = sanitizeCachedLines(record.lines);
+    record.plainLines = Array.isArray(record.plainLines)
+      ? record.plainLines.slice(0, AuroraLyrics.MAX_LINES)
+        .map(function (l) { return AuroraLyrics.cleanLyricText(l, 500); })
+        .filter(Boolean)
+      : [];
+    if (record.status === "synced" && !record.lines.length) { return null; }
+    if (record.status === "plain" && !record.plainLines.length) { return null; }
+    return record;
+  });
+}
+
+function writeLyricCache(record) {
+  return idbTx(["lyrics"], "readwrite", function (tx) {
+    tx.objectStore("lyrics").put(record);
+  });
+}
+
+function clearLyricCache() {
+  return idbTx(["lyrics"], "readwrite", function (tx) {
+    tx.objectStore("lyrics").clear();
+  });
+}
+
+function setCaptions(on, announceChange) {
+  state.captions = !!on;
+  document.body.classList.toggle("lyrics-off", !state.captions);
+  var btn = els["btn-captions"];
+  if (btn) {
+    btn.setAttribute("aria-pressed", String(state.captions));
+    btn.setAttribute("aria-label", state.captions ? LYRIC_TEXT.labelOn : LYRIC_TEXT.labelOff);
+  }
+  if (els["captions-toggle"]) { els["captions-toggle"].checked = state.captions; }
+  savePrefs();
+  var track = currentTrack();
+  if (state.captions) {
+    lyricView.trackId = null; /* força reavaliar a faixa atual */
+    ensureLyrics(track);
+  } else {
+    ensureLyrics(track);
+  }
+  updateLyrics(position());
+  if (announceChange) {
+    announce(state.captions ? LYRIC_TEXT.toggleOn : LYRIC_TEXT.toggleOff);
+  }
+}
+
+function setLyricsConsent(granted) {
+  state.lyricsConsent = granted ? true : false;
+  if (els["lyrics-online-toggle"]) { els["lyrics-online-toggle"].checked = !!granted; }
+  savePrefs();
+}
+
+/* ----- Render da linha/palavra ----- */
+
+function messageForState() {
+  switch (lyricView.state) {
+    case "loading": return { main: "♪", sub: "" };
+    case "instrumental": return { main: "♪ instrumental ♪", sub: "" };
+    case "empty":
+      return {
+        main: lyricView.message || LYRIC_TEXT.empty,
+        sub: lyricView.messageSub || LYRIC_TEXT.emptySub
+      };
+    case "offline-empty":
+      return { main: LYRIC_TEXT.offlineEmpty, sub: LYRIC_TEXT.offlineEmptySub };
+    case "error": return { main: LYRIC_TEXT.error, sub: "" };
+    case "consent":
+      return { main: LYRIC_TEXT.consentTitle, sub: LYRIC_TEXT.consentSub };
+    default: return null;
+  }
+}
+
+function renderLyricMessage(main, sub) {
+  var key = "msg|" + lyricView.state + "|" + main + "|" + sub;
+  if (lyricView.lineKey === key) { return; }
+  lyricView.lineKey = key;
+  state.lyricLine = -1;
+  els["lyric-prev"].textContent = "";
+  els["lyric-next"].textContent = sub || "";
+  var current = els["lyric-current"];
+  current.innerHTML = "";
+  current.classList.remove("is-long", "is-xlong");
+  current.textContent = main;
+  els.lyrics.classList.remove("is-gap");
 }
 
 function updateLyrics(pos) {
+  if (!state.captions) { return; }
   var track = currentTrack();
-  var lines = lyricsOf(track);
+  if (!track) { return; }
+  if (lyricView.trackId !== track.id) { ensureLyrics(track); }
+  var message = messageForState();
+  if (message) { renderLyricMessage(message.main, message.sub); return; }
+  var lines = lyricView.lines;
+  if (!lines.length) { renderLyricMessage("♪", ""); return; }
   var total = duration() || track.duration || 60;
-  var lineDur = total / lines.length;
-  var line = Math.max(0, Math.min(lines.length - 1, Math.floor(pos / lineDur)));
-  var lineProgress = (pos - line * lineDur) / lineDur;
-  if (line !== state.lyricLine) {
-    state.lyricLine = line;
-    els["lyric-prev"].textContent = line > 0 ? lines[line - 1] : "";
-    els["lyric-next"].textContent = line < lines.length - 1 ? lines[line + 1] : "";
-    els["lyric-current"].innerHTML = "";
-    lines[line].split(" ").forEach(function (word, wi, arr) {
+  var index = AuroraLyrics.lineAt(lines, pos);
+  var box = els.lyrics;
+
+  if (index === -1) {
+    /* antes da primeira linha: prévia discreta, sem fingir que já começou */
+    var first = lines.filter(function (l) { return l.text; })[0];
+    renderLyricMessage("♪", first ? first.text : "");
+    box.classList.add("is-gap");
+    return;
+  }
+  var line = lines[index];
+  var nextLine = index + 1 < lines.length ? lines[index + 1] : null;
+  var nextT = nextLine ? nextLine.t : total;
+
+  if (!line.text) {
+    /* pausa instrumental dentro da música */
+    var prevSung = "";
+    for (var p = index - 1; p >= 0; p--) {
+      if (lines[p].text) { prevSung = lines[p].text; break; }
+    }
+    var nextSung = "";
+    for (var n = index + 1; n < lines.length; n++) {
+      if (lines[n].text) { nextSung = lines[n].text; break; }
+    }
+    var gapKey = "gap|" + index;
+    if (lyricView.lineKey !== gapKey) {
+      lyricView.lineKey = gapKey;
+      state.lyricLine = index;
+      els["lyric-prev"].textContent = prevSung;
+      els["lyric-next"].textContent = nextSung;
+      var gapEl = els["lyric-current"];
+      gapEl.innerHTML = "";
+      gapEl.classList.remove("is-long", "is-xlong");
+      gapEl.textContent = "♪ ♪ ♪";
+    }
+    box.classList.add("is-gap");
+    return;
+  }
+  box.classList.remove("is-gap");
+
+  var key = "line|" + lyricView.trackId + "|" + index + "|" + line.text;
+  if (lyricView.lineKey !== key) {
+    lyricView.lineKey = key;
+    state.lyricLine = index;
+    var prevText = "";
+    for (var pi = index - 1; pi >= 0; pi--) {
+      if (lines[pi].text) { prevText = lines[pi].text; break; }
+    }
+    var nextText = "";
+    for (var ni = index + 1; ni < lines.length; ni++) {
+      if (lines[ni].text) { nextText = lines[ni].text; break; }
+    }
+    els["lyric-prev"].textContent = prevText;
+    els["lyric-next"].textContent = nextText;
+    var current = els["lyric-current"];
+    current.innerHTML = "";
+    current.classList.toggle("is-long", line.text.length > 42 && line.text.length <= 64);
+    current.classList.toggle("is-xlong", line.text.length > 64);
+    var tokens = line.text.split(" ").filter(Boolean);
+    tokens.forEach(function (word, wi) {
+      if (wi > 0) { current.appendChild(document.createTextNode(" ")); }
       var span = document.createElement("span");
-      span.className = "word" + (wi === arr.length - 1 && arr.length > 2 ? " big" : "");
+      span.className = "word" + (wi === tokens.length - 1 && tokens.length > 2 ? " big" : "");
       span.textContent = word;
-      els["lyric-current"].appendChild(span);
+      current.appendChild(span);
     });
   }
-  var words = els["lyric-current"].children;
-  var active = Math.floor(lineProgress * words.length);
-  for (var i = 0; i < words.length; i++) {
-    words[i].classList.toggle("done", i < active);
-    words[i].classList.toggle("now", i === active && state.playing);
+
+  var times = AuroraLyrics.wordTimes(line, nextT, total);
+  var active = AuroraLyrics.wordAt(line, pos, nextT, total);
+  var spans = els["lyric-current"].querySelectorAll(".word");
+  for (var i = 0; i < spans.length; i++) {
+    spans[i].classList.toggle("done", i < active);
+    spans[i].classList.toggle("now", i === active);
+    if (i === active && times[i]) {
+      var spanDur = Math.max(0.05, times[i].end - times[i].t);
+      var progress = Math.max(0, Math.min(1, (pos - times[i].t) / spanDur));
+      spans[i].style.setProperty("--word-p", reducedMotion ? "1" : String(progress));
+    } else {
+      spans[i].style.removeProperty("--word-p");
+    }
   }
 }
 
@@ -1220,7 +1768,9 @@ function refreshFavUI() {
   var count = favCountInTracks();
   els["btn-fav-filter"].setAttribute("aria-pressed", String(state.favOnly));
   els["btn-fav-filter"].setAttribute("aria-label",
-    state.favOnly ? "Mostrar todas as músicas" : "Mostrar só as favoritas (" + count + ")");
+    count > 0 && !state.favOnly
+      ? count + " favoritas. Mostrar só as favoritas"
+      : state.favOnly ? "Mostrar todas as músicas" : "Mostrar só as favoritas (0)");
   els["fav-count"].textContent = String(count);
   els["fav-count"].hidden = count === 0;
 }
@@ -1549,7 +2099,7 @@ function renderSearch(query) {
    Músicas do aparelho ficam no IndexedDB (arquivo + metadados + capa
    re-encodada) e tocam sem internet. Licenciadas baixadas ficam no
    Cache Storage (aurora-audio-v1) com registro no IndexedDB.
-   Nada sai do aparelho: sem servidor, sem envio, sem custo. */
+   O arquivo nunca sai do aparelho; letra só com opt-in (LRCLIB). */
 
 var DB_NAME = "aurora-player";
 var AUDIO_CACHE = "aurora-audio-v1";
@@ -1584,12 +2134,14 @@ function idbOpen() {
   if (dbPromise) { return dbPromise; }
   dbPromise = new Promise(function (resolve, reject) {
     if (!window.indexedDB) { reject(new Error("IndexedDB indisponível")); return; }
-    var req = indexedDB.open(DB_NAME, 1);
+    var req = indexedDB.open(DB_NAME, 2);
     req.onupgradeneeded = function () {
       var db = req.result;
       if (!db.objectStoreNames.contains("tracks")) { db.createObjectStore("tracks", { keyPath: "id" }); }
       if (!db.objectStoreNames.contains("audioBlobs")) { db.createObjectStore("audioBlobs"); }
       if (!db.objectStoreNames.contains("downloads")) { db.createObjectStore("downloads", { keyPath: "id" }); }
+      /* v2 (karaokê): só adiciona a store de letras; nada existente é tocado */
+      if (!db.objectStoreNames.contains("lyrics")) { db.createObjectStore("lyrics", { keyPath: "trackId" }); }
     };
     req.onsuccess = function () { resolve(req.result); };
     req.onerror = function () { reject(req.error); };
@@ -1652,9 +2204,11 @@ function getAudioBlob(id) {
 }
 
 function deleteLibraryRecord(id) {
-  return idbTx(["tracks", "audioBlobs"], "readwrite", function (tx) {
+  /* a letra salva apaga junto da música */
+  return idbTx(["tracks", "audioBlobs", "lyrics"], "readwrite", function (tx) {
     tx.objectStore("tracks").delete(id);
     tx.objectStore("audioBlobs").delete(id);
+    tx.objectStore("lyrics").delete(id);
   });
 }
 
@@ -1709,8 +2263,9 @@ function updateLibraryCount() {
   badge.textContent = String(libraryTracks.length);
   badge.hidden = libraryTracks.length === 0;
   els["btn-upload"].setAttribute("aria-label",
-    "Minha biblioteca: adicionar músicas do aparelho e ouvir offline" +
-    (libraryTracks.length ? " (" + libraryTracks.length + " suas salvas)" : ""));
+    libraryTracks.length
+      ? libraryTracks.length + " suas salvas. Minha biblioteca: adicionar músicas do aparelho e ouvir offline"
+      : "Minha biblioteca: adicionar músicas do aparelho e ouvir offline");
 }
 
 function loadLibrary() {
@@ -2505,7 +3060,8 @@ function savePrefs() {
   try {
     localStorage.setItem("aurora-player", JSON.stringify({
       theme: state.theme, style: state.style, layout: state.layout,
-      others: state.others, backdrop: state.backdrop, volume: state.volume
+      others: state.others, backdrop: state.backdrop, volume: state.volume,
+      captions: state.captions, lyricsConsent: state.lyricsConsent
     }));
   } catch (e) { /* sem armazenamento, segue o jogo */ }
 }
@@ -2519,6 +3075,8 @@ function loadPrefs() {
     if (["standard", "lyric"].indexOf(saved.layout) !== -1) { state.layout = saved.layout; }
     if (["show", "hide"].indexOf(saved.others) !== -1) { state.others = saved.others; }
     if (typeof saved.backdrop === "boolean") { state.backdrop = saved.backdrop; }
+    if (typeof saved.captions === "boolean") { state.captions = saved.captions; }
+    if (typeof saved.lyricsConsent === "boolean") { state.lyricsConsent = saved.lyricsConsent; }
     if (typeof saved.volume === "number" && isFinite(saved.volume)) {
       state.volume = clamp(saved.volume, 0, 1);
     }
@@ -2531,6 +3089,16 @@ function applyPrefs() {
   document.body.classList.toggle("hide-others", state.others === "hide");
   document.body.classList.toggle("no-backdrop", !state.backdrop);
   els["backdrop-toggle"].checked = state.backdrop;
+  document.body.classList.toggle("lyrics-off", !state.captions);
+  if (els["captions-toggle"]) { els["captions-toggle"].checked = state.captions; }
+  if (els["lyrics-online-toggle"]) {
+    els["lyrics-online-toggle"].checked = state.lyricsConsent === true;
+  }
+  if (els["btn-captions"]) {
+    els["btn-captions"].setAttribute("aria-pressed", String(state.captions));
+    els["btn-captions"].setAttribute("aria-label",
+      state.captions ? LYRIC_TEXT.labelOn : LYRIC_TEXT.labelOff);
+  }
   els.volume.value = String(Math.round(state.volume * 100));
   document.querySelectorAll("[data-style-option]").forEach(function (btn) {
     btn.setAttribute("aria-pressed", String(btn.dataset.styleOption === state.style));
@@ -2858,6 +3426,17 @@ function bindEvents() {
     }
   }, true);
 
+  audio.fileEl.addEventListener("seeked", function () {
+    if (isFileTrack(currentTrack()) && audio.loadedFileId === currentTrack().id) {
+      updateLyrics(position());
+    }
+  });
+  audio.fileEl.addEventListener("timeupdate", function () {
+    if (!state.playing && isFileTrack(currentTrack()) &&
+        audio.loadedFileId === currentTrack().id) {
+      updateLyrics(position());
+    }
+  });
   audio.fileEl.addEventListener("ended", function () {
     if (isFileTrack(currentTrack()) && audio.loadedFileId === currentTrack().id) {
       onEnded();
@@ -2936,6 +3515,75 @@ function bindEvents() {
     state.backdrop = els["backdrop-toggle"].checked;
     applyPrefs();
     savePrefs();
+  });
+  els["btn-captions"].addEventListener("click", function () {
+    setCaptions(!state.captions, true);
+  });
+  els["captions-toggle"].addEventListener("change", function () {
+    setCaptions(els["captions-toggle"].checked, false);
+  });
+  els["lyrics-online-toggle"].addEventListener("change", function () {
+    var granted = els["lyrics-online-toggle"].checked;
+    setLyricsConsent(granted);
+    var track = currentTrack();
+    if (!granted) {
+      abortLyricFetch();
+      if (track && track.kind === "upload" &&
+          ["loading", "error", "offline-empty"].indexOf(lyricView.state) !== -1) {
+        lyricView.consentOpen = true;
+        setLyricState("consent", "", "", null);
+        updateLyrics(position());
+      }
+    } else if (track && track.kind === "upload" && state.captions &&
+        ["consent", "empty", "error", "offline-empty"].indexOf(lyricView.state) !== -1) {
+      lyricView.suppressedTrackId = null;
+      lyricView.trackId = null;
+      ensureLyrics(track, true);
+    }
+  });
+  els["btn-lyric-consent-yes"].addEventListener("click", function () {
+    setLyricsConsent(true);
+    lyricView.consentOpen = false;
+    lyricView.suppressedTrackId = null;
+    var track = currentTrack();
+    if (track) { decideUploadLyrics(track, true); }
+  });
+  els["btn-lyric-consent-no"].addEventListener("click", function () {
+    setLyricsConsent(false);
+    lyricView.consentOpen = false;
+    setLyricState("empty", "", "", "search");
+    lyricView.message = null;
+    lyricView.messageSub = null;
+    updateLyrics(position());
+  });
+  els["btn-lyric-action"].addEventListener("click", function () {
+    var track = currentTrack();
+    if (!track || track.kind !== "upload") { return; }
+    lyricView.suppressedTrackId = null;
+    if (state.lyricsConsent !== true) {
+      lyricView.consentOpen = true;
+      setLyricState("consent", "", "", null);
+      updateLyrics(position());
+      els["btn-lyric-consent-yes"].focus();
+      return;
+    }
+    decideUploadLyrics(track, true);
+  });
+  els["btn-clear-lyrics"].addEventListener("click", function () {
+    clearLyricCache().then(function () {
+      var track = currentTrack();
+      if (track && track.kind === "upload") {
+        /* não rebusca na hora: apagar é apagar (botão Buscar traz de volta) */
+        lyricView.suppressedTrackId = track.id;
+        lyricView.lines = [];
+        lyricView.plainLines = [];
+        setLyricState("empty", "", "", "search");
+        updateLyrics(position());
+      }
+      announce("Letras salvas apagadas deste aparelho.");
+    }).catch(function () {
+      announce("Não consegui apagar as letras salvas agora.");
+    });
   });
 
   els.search.addEventListener("input", function () { renderSearch(els.search.value); });
@@ -3045,10 +3693,28 @@ function bindEvents() {
   window.addEventListener("online", function () {
     updateOfflineUI();
     announce("Internet de volta.");
+    var track = currentTrack();
+    if (track && track.kind === "upload" && state.captions &&
+        state.lyricsConsent === true && lyricView.state === "offline-empty") {
+      decideUploadLyrics(track, true);
+    }
   });
   window.addEventListener("offline", function () {
     updateOfflineUI();
     announce("Sem internet. Tocando o que está salvo neste aparelho.");
+    var track = currentTrack();
+    if (track && track.kind === "upload" && state.captions &&
+        lyricView.state === "loading") {
+      abortLyricFetch();
+      lyricView.trackId = track.id;
+      setLyricState("offline-empty", "", "", "retry");
+      updateLyrics(position());
+    } else if (track && track.kind === "upload" && state.captions &&
+        (lyricView.state === "ready" || lyricView.state === "plain") &&
+        lyricView.source === LYRIC_TEXT.source) {
+      setLyricState("offline-cached", LYRIC_TEXT.offlineCached, LYRIC_TEXT.source, null);
+      updateLyrics(position());
+    }
   });
 
   document.getElementById("btn-fullscreen").addEventListener("click", toggleFullscreen);
@@ -3085,6 +3751,8 @@ function bindEvents() {
       if (els["card-menu"].hidden) {
         if (event.shiftKey) { seekTo(position() - 10); } else { stepTrack(-1, state.playing); }
       }
+    } else if (key === "c" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      setCaptions(!state.captions, true);
     } else if (key === "b") {
       setLibraryPanel(els["library-panel"].hidden);
     } else if (key === "f" && event.shiftKey) {

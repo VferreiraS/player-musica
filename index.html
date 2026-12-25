@@ -6,7 +6,7 @@
 <meta name="description" content="Eu criei o Aurora Player: meu player de música em tela cheia, com cards interativos, músicas licenciadas, letra sincronizada gigante e temas de cor.">
 <meta name="theme-color" content="#1a0f0a">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self' https://lrclib.net; worker-src 'self'; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Aurora Player — meu player de música</title>
 <link rel="canonical" href="https://vferreiras.github.io/player-musica/">
 <meta property="og:type" content="website">
@@ -97,10 +97,22 @@
     </div>
   </section>
 
-  <section class="lyrics" aria-label="Letra sincronizada">
-    <p class="lyric-prev" id="lyric-prev"></p>
+  <section class="lyrics" id="lyrics" data-state="ready" data-lyrics-state="ready" aria-label="Legenda karaokê">
+    <p class="lyric-prev" id="lyric-prev" aria-hidden="true"></p>
     <p class="lyric-current" id="lyric-current"></p>
-    <p class="lyric-next" id="lyric-next"></p>
+    <p class="lyric-next" id="lyric-next" aria-hidden="true"></p>
+    <div class="lyric-meta">
+      <p class="lyric-status" id="lyric-status" role="status"></p>
+      <p class="lyric-source" id="lyric-source"></p>
+      <button type="button" class="pill lyric-action" id="btn-lyric-action" hidden>Buscar letra</button>
+    </div>
+    <div class="lyric-consent glass" id="lyric-consent" hidden>
+      <p><strong>Buscar a letra na internet?</strong> Para achar a letra sincronizada, o Aurora envia só o <strong>título, o artista e a duração</strong> desta música para o serviço público de letras LRCLIB. Seu arquivo de música não sai do aparelho. Você pode desligar isso quando quiser no painel de estilo.</p>
+      <div class="lyric-consent-actions">
+        <button type="button" class="pill" id="btn-lyric-consent-yes">Buscar letra</button>
+        <button type="button" class="pill" id="btn-lyric-consent-no">Agora não</button>
+      </div>
+    </div>
   </section>
 </main>
 
@@ -131,6 +143,19 @@
     <button type="button" class="pill" data-layout-option="lyric" aria-pressed="false">Foco na letra</button>
   </div>
 
+  <h3>Legenda</h3>
+  <label class="toggle-row toggle-row-first" for="captions-toggle">
+    <span><strong>Legenda karaokê</strong><small>Letra sincronizada palavra por palavra, quando a música tiver letra. Tecla C.</small></span>
+    <input type="checkbox" id="captions-toggle" checked>
+  </label>
+  <label class="toggle-row" for="lyrics-online-toggle">
+    <span><strong>Buscar letras na internet</strong><small>Só para músicas do seu aparelho: envia título, artista e duração ao LRCLIB. O arquivo nunca sai daqui.</small></span>
+    <input type="checkbox" id="lyrics-online-toggle">
+  </label>
+  <div class="pill-row lyric-panel-actions">
+    <button type="button" class="pill" id="btn-clear-lyrics">Apagar letras salvas</button>
+  </div>
+
   <h3>Outras músicas</h3>
   <div class="pill-row" id="others-options">
     <button type="button" class="pill" data-others-option="show" aria-pressed="true">Mostrar</button>
@@ -142,7 +167,8 @@
 
   <h3>Privacidade e créditos</h3>
   <div class="privacy-block" id="privacy-block">
-    <p class="panel-note"><strong>Tudo fica no seu aparelho.</strong> As músicas que você adiciona, as favoritas, as preferências e as faixas baixadas para offline são guardadas só neste navegador/aparelho. O Aurora não tem conta, não pede e-mail, não usa cookies nem rastreadores/analytics e não envia suas músicas para servidor nenhum. Compartilhar manda só o link público da música.</p>
+    <p class="panel-note"><strong>Tudo fica no seu aparelho.</strong> As músicas que você adiciona, as favoritas, as preferências e as faixas baixadas para offline são guardadas só neste navegador/aparelho. O Aurora não tem conta, não pede e-mail, não usa cookies nem rastreadores/analytics e nunca envia seus arquivos de música para servidor nenhum. Compartilhar manda só o link público da música.</p>
+    <p class="panel-note"><strong>Exceção com a sua permissão: a letra karaokê.</strong> Se você autorizar a busca de letras, o Aurora envia só o <strong>título, o artista e a duração</strong> da música do seu aparelho para o serviço público de letras <strong>LRCLIB</strong> (lrclib.net), que também enxerga seu IP e navegador, como qualquer site. Demos e faixas licenciadas instrumentais nunca buscam letra fora. A letra encontrada fica salva só neste aparelho (até 90 dias; “não achei”, até 7 dias), apaga junto da música e você pode apagar todas em “Apagar letras salvas” aqui no painel ou desligar a busca quando quiser. Desligado, nada sai do aparelho.</p>
     <p class="panel-note">Os dados ficam até você remover as músicas no app ou limpar os dados do site no navegador. A página é hospedada no GitHub Pages, que, como hospedeiro, pode registrar dados técnicos de acesso (como IP e navegador) — suas músicas e favoritas não são enviadas para lá.</p>
     <p class="panel-note">Só adicione arquivos que você tem direito de guardar e ouvir neste aparelho. O Aurora é gratuito e oferecido como está, sem garantia de funcionamento contínuo.</p>
     <p class="panel-note">As faixas com selo “Licenciada” são de <strong>Kevin MacLeod</strong> (incompetech.com), sob <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">Creative Commons CC BY 4.0</a>, re-encodadas para MP3 128 kbps. Toque no ⓘ do card para o crédito completo de cada música ou veja o <a href="CREDITOS.md" target="_blank" rel="noopener noreferrer">CREDITOS.md</a> do projeto. As demos “Aurora Sessions” têm capa, letra e som originais do player.</p>
@@ -165,7 +191,7 @@
   </div>
 
   <button type="button" class="add-music-btn" id="btn-add-music">＋ Adicionar músicas do aparelho</button>
-  <p class="panel-note">Escolha arquivos de música seus (MP3, M4A, AAC, WAV ou FLAC). Eles ficam salvos <strong>neste aparelho</strong> para ouvir offline — nada é enviado para servidor nenhum.</p>
+  <p class="panel-note">Escolha arquivos de música seus (MP3, M4A, AAC, WAV ou FLAC). Eles ficam salvos <strong>neste aparelho</strong> para ouvir offline — o arquivo nunca é enviado para servidor nenhum. A letra karaokê, só se você autorizar, busca pelo título/artista/duração no LRCLIB.</p>
   <p class="panel-note">Só entram arquivos que você escolher aqui. Músicas baixadas dentro do Apple Music ou do Spotify ficam guardadas nesses apps e não dá para trazer para cá.</p>
   <p class="library-status" id="library-status" hidden></p>
   <div class="import-progress" id="import-progress" hidden>
@@ -229,6 +255,9 @@
   <div class="dock-side">
     <label class="visually-hidden" for="volume">Volume</label>
     <input id="volume" type="range" min="0" max="100" value="80" step="1">
+    <button type="button" class="icon-btn cc-btn" id="btn-captions" aria-label="Desligar legenda karaokê" aria-pressed="true" title="Legenda karaokê (C)">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="2.5" y="5.5" width="19" height="13" rx="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10.2 9.6a2.6 2.6 0 1 0 0 4.8M17.4 9.6a2.6 2.6 0 1 0 0 4.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+    </button>
     <button type="button" class="icon-btn" id="btn-fullscreen" aria-label="Tela cheia">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>
@@ -251,6 +280,7 @@
 <p class="visually-hidden" role="status" id="live-status"></p>
 <p class="visually-hidden" aria-live="polite" id="card-info"></p>
 
+<script src="lyrics.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

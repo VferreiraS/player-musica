@@ -17,6 +17,8 @@ npm run quality       # Biome + ESLint + Stylelint + HTMLHint
 npm run quality:fix   # correcoes seguras automaticas + conferência
 npm run format        # Biome formata JS/CSS/JSON
 npm run security      # Semgrep (eval, innerHTML dinamico, document.write)
+npm run test:unit     # parser LRC (node:test, letra inventada)
+npm run test:guard    # nenhuma letra comercial no repo
 python3 -m http.server 8765 & npm run a11y   # Playwright + axe (acessibilidade)
 npm run lighthouse    # Lighthouse CI (velocidade/acessibilidade)
 npm run quality:full  # tudo acima (menos Lighthouse)
